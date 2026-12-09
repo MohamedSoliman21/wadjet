@@ -1,8 +1,8 @@
-# Wadjet — Privacy-First Website Security Chrome Extension
+# Wadjet — Privacy-First Website Security & Privacy Browser Extension
 
 > **"Know before you share."**
 
-Wadjet is an enterprise-grade, privacy-first Chrome Manifest V3 security and privacy extension engineered to help users evaluate website trustworthiness **before** entering passwords, payment details, personal information, or uploading sensitive documents — **without collecting user data or storing browsing history**.
+Wadjet is an enterprise-grade, privacy-first Manifest V3 security and privacy browser extension (supporting **Chromium/Chrome**, **Firefox**, and **Safari**) engineered to help users evaluate website trustworthiness **before** entering passwords, payment details, personal information, or uploading sensitive documents — **without collecting user data or storing browsing history**.
 
 ---
 
@@ -74,6 +74,7 @@ wadjet/
 │   │   ├── tracker-analyzer.ts             # Resource timing, cookie names only, policy links, static script indicators
 │   │   └── submission-monitor.ts           # Pinned pre-submit guard & accessible closed Shadow DOM dialog
 │   ├── security/
+│   │   ├── brand-catalog.ts                # Protected brand domains & impersonation targets
 │   │   ├── url-analyzer.ts                 # Normalization, tldts PSL, RFC 3492 Punycode, NFKC, multi-script
 │   │   ├── domain-reputation.ts            # Local structure + RDAP + threat-intel synthesis
 │   │   ├── phishing-detector.ts            # Decoded Unicode homograph, typosquat & brand spoofing
@@ -97,12 +98,18 @@ wadjet/
 │   │   ├── urlhaus.ts                      # Abuse.ch URLhaus hostname-only lookup
 │   │   └── rdap.ts                         # rdap.org registrable-domain-only lookup
 │   ├── shared/
+│   │   ├── browser-api.ts                  # Cross-browser MV3 WebExtension API adapter
 │   │   ├── constants.ts                    # Defaults, allowlists, scoring config, versioned DNR ID
+│   │   ├── domain-utils.ts                 # Shared registrable-domain & host utilities
+│   │   ├── ErrorBoundary.tsx               # React error boundary for extension UI screens
 │   │   ├── logger.ts                       # Privacy-redacting logger
 │   │   ├── storage.ts                      # Allowlisted chrome.storage.local + TRUSTED_CONTEXTS session helpers
 │   │   ├── message-validation.ts           # Runtime schema validation & BiDi/control-char sanitizer
+│   │   ├── messaging.ts                    # Typed message channel utilities
 │   │   ├── runtime-client.ts               # Typed extension UI RPC client
 │   │   └── types.ts                        # Canonical TypeScript interfaces
+│   ├── ui/                                 # Shared React UI components & hooks
+│   ├── styles/                             # Shared Tailwind CSS styles
 │   ├── popup/                              # Screen 1: Main Popup
 │   ├── report/                             # Screen 2: Security Report & Screen 4: Privacy Dashboard
 │   ├── warning/                            # Screen 3: Security Warning Interstitial
@@ -110,7 +117,7 @@ wadjet/
 ├── tests/                                  # Vitest unit, integration, privacy, adversarial & performance suites
 ├── e2e/                                    # Playwright real Chromium MV3 browser E2E suite
 ├── scripts/
-│   ├── build-extension.mjs                 # Deterministic MV3 build + automated security/CSP/secret audit
+│   ├── build-extension.mjs                 # Multi-browser MV3 build (Chromium, Firefox, Safari) + security/CSP/secret audit
 │   └── generate-icons.mjs                  # Pure-Node deterministic PNG icon generator
 └── docs/                                   # Enterprise security, privacy, threat model & release docs
 ```
@@ -129,23 +136,44 @@ npm run typecheck
 # ESLint security & code quality checks
 npm run lint
 
+# Prettier formatting check
+npm run format:check
+
 # Run Vitest unit, integration, privacy, adversarial & performance tests
 npm run test
 
 # Regenerate deterministic PNG icons
 npm run generate:icons
 
-# Build production Chrome MV3 extension in dist/ (runs post-build bundle audit)
-npm run build
+# Build production MV3 extension (runs post-build bundle audit)
+npm run build            # Chromium (dist/)
+npm run build:chromium   # Chromium (dist/)
+npm run build:firefox    # Firefox 121+ (dist-firefox/)
+npm run build:safari     # Safari (dist-safari/)
+npm run build:all        # All targets
+
+# Run full verification suite (typecheck, lint, format:check, test, build)
+npm run verify
 
 # Run Playwright real Chromium MV3 browser E2E tests
 npm run test:e2e
 ```
 
-### Load Unpacked into Chrome
+### Load Unpacked into a Browser
+
+**Chrome / Chromium (Edge, Brave, Arc)**
 1. Navigate to `chrome://extensions` and enable **Developer mode**.
 2. Click **Load unpacked** and select the `dist/` directory.
-3. Pin **Wadjet** to the Chrome toolbar.
+3. Pin **Wadjet** to the browser toolbar.
+
+**Firefox (121+)**
+1. Run `npm run build:firefox`.
+2. Navigate to `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and select `dist-firefox/manifest.json`.
+
+**Safari**
+1. Run `npm run build:safari`.
+2. Convert the built WebExtension into a Safari Xcode project using `xcrun safari-web-extension-converter dist-safari`, then build and enable it in Safari Settings → Extensions.
 
 ---
 
@@ -156,6 +184,7 @@ npm run test:e2e
 - [Security Limitations & MV3 Scope](docs/SECURITY_LIMITATIONS.md)
 - [Security & Privacy Testing Guide](docs/SECURITY_TESTING.md)
 - [Optional Threat Intelligence API Integrations](docs/API_INTEGRATIONS.md)
+- [RFC: All-Frames Form Inspection](docs/RFC_ALL_FRAMES_FORM_INSPECTION.md)
 - [Chrome Web Store Release Guide](docs/CHROME_WEB_STORE.md)
 - [Contributing Guidelines](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
