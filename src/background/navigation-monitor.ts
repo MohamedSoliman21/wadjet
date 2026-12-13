@@ -16,6 +16,7 @@ import {
   MAX_PENDING_WARNINGS,
   MAX_SESSION_BYPASSES,
   MAX_TRACKED_TABS,
+  SESSION_STATE_KEY_PREFIX,
   WADJET_DNR_RULESET_ID,
   WARNING_TOKEN_TTL_MS,
 } from '@/shared/constants';
@@ -63,6 +64,15 @@ const ALLOWED_SECURITY_HEADERS = new Set<string>([
 
 // Chrome match patterns to inspect both HTTP (for downgrade/plaintext warnings) and HTTPS tabs
 const WEB_URL_MATCH_PATTERNS = ['http://*/*', 'https://*/*']; // NOSONAR
+
+const HTTP_REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+function isPrerenderOrNonOutermost(details: object): boolean {
+  const rec = details as { documentLifecycle?: string; frameType?: string };
+  if (rec.documentLifecycle === 'prerender') return true;
+  if (rec.frameType && rec.frameType !== 'outermost_frame') return true;
+  return false;
+}
 
 interface StoredWarningRecord {
   warning: WarningInterstitialData;
@@ -179,13 +189,13 @@ function updateActionBadge(tabId: number, report: SiteScanReport | null, isScann
   if (!api?.action) return;
 
   if (isScanning) {
-    api.action.setBadgeText({ tabId, text: '...' }).catch(() => { });
-    api.action.setBadgeBackgroundColor({ tabId, color: '#0F766E' }).catch(() => { });
+    api.action.setBadgeText({ tabId, text: '...' }).catch(() => {});
+    api.action.setBadgeBackgroundColor({ tabId, color: '#0F766E' }).catch(() => {});
     return;
   }
 
   if (!report || report.status === 'unsupported' || report.riskAssessment.riskLevel === 'unknown') {
-    api.action.setBadgeText({ tabId, text: '' }).catch(() => { });
+    api.action.setBadgeText({ tabId, text: '' }).catch(() => {});
     return;
   }
 
@@ -193,14 +203,14 @@ function updateActionBadge(tabId: number, report: SiteScanReport | null, isScann
   const verdict = report.riskAssessment.finalVerdict;
 
   if (verdict === 'confirmed_threat' || verdict === 'high_risk') {
-    api.action.setBadgeText({ tabId, text: '!' }).catch(() => { });
-    api.action.setBadgeBackgroundColor({ tabId, color: '#DC2626' }).catch(() => { });
+    api.action.setBadgeText({ tabId, text: '!' }).catch(() => {});
+    api.action.setBadgeBackgroundColor({ tabId, color: '#DC2626' }).catch(() => {});
   } else if (verdict === 'medium_risk') {
-    api.action.setBadgeText({ tabId, text: score !== null ? String(score) : '!' }).catch(() => { });
-    api.action.setBadgeBackgroundColor({ tabId, color: '#D97706' }).catch(() => { });
+    api.action.setBadgeText({ tabId, text: score !== null ? String(score) : '!' }).catch(() => {});
+    api.action.setBadgeBackgroundColor({ tabId, color: '#D97706' }).catch(() => {});
   } else {
-    api.action.setBadgeText({ tabId, text: score !== null ? String(score) : 'OK' }).catch(() => { });
-    api.action.setBadgeBackgroundColor({ tabId, color: '#059669' }).catch(() => { });
+    api.action.setBadgeText({ tabId, text: score !== null ? String(score) : 'OK' }).catch(() => {});
+    api.action.setBadgeBackgroundColor({ tabId, color: '#059669' }).catch(() => {});
   }
 }
 
@@ -422,7 +432,7 @@ export async function scanTab(
 
       const validSnapshot =
         snapshot &&
-          (analyzeUrl(snapshot.url).normalizedUrl === normalizedTarget || snapshot.url === url)
+        (analyzeUrl(snapshot.url).normalizedUrl === normalizedTarget || snapshot.url === url)
           ? snapshot
           : undefined;
 
@@ -601,7 +611,8 @@ export async function handleFormSubmitWarning(
   const settings = await loadUserSettings();
   if (!settings.sensitiveFormWarnings) return;
 
-  const throttleKey = `${tabId}:${payload.actionDomain}`;
+  // Throttle strictly per tabId so rotating actionDomain values cannot bypass rate limits
+  const throttleKey = String(tabId);
   const now = Date.now();
   const lastAt = formWarningTimestamps.get(throttleKey) ?? 0;
   if (now - lastAt < FORM_WARNING_THROTTLE_MS) {
@@ -779,9 +790,13 @@ export async function clearAllTemporaryData(): Promise<TemporaryDataClearResult>
     if (api?.storage?.session?.get) {
       const allSession = await api.storage.session.get(null);
       if (allSession && typeof allSession === 'object') {
+        const tabPrefix = `${SESSION_STATE_KEY_PREFIX}tab:`;
+        const warningPrefix = `${SESSION_STATE_KEY_PREFIX}warning:`;
         for (const key of Object.keys(allSession)) {
-          if (key.startsWith('tab:')) sessionTabReportCount += 1;
-          else if (key.startsWith('warning:')) sessionWarningCount += 1;
+          if (key.startsWith(tabPrefix) || key.startsWith('tab:')) sessionTabReportCount += 1;
+          else if (key.startsWith(warningPrefix) || key.startsWith('warning:')) {
+            sessionWarningCount += 1;
+          }
         }
       }
     }
@@ -882,6 +897,7 @@ export function registerNavigationListeners(): void {
   api.webRequest?.onBeforeRedirect.addListener(
     (details) => {
       if (details.tabId < 0 || details.type !== 'main_frame') return;
+      if (isPrerenderOrNonOutermost(details)) return;
       if (!details.redirectUrl) return;
       const list = tabRedirects.get(details.tabId) ?? [];
       if (list.length < 20) {
@@ -892,11 +908,12 @@ export function registerNavigationListeners(): void {
     { urls: WEB_URL_MATCH_PATTERNS, types: ['main_frame'] }
   );
 
-  // 2. Capture ONLY allowlisted security response headers from main_frame (skip 3xx redirect responses)
+  // 2. Capture ONLY allowlisted security response headers from main_frame (skip 3xx redirect responses, keep 304)
   api.webRequest?.onHeadersReceived.addListener(
     (details) => {
       if (details.tabId < 0 || details.type !== 'main_frame' || !details.responseHeaders) return;
-      if (details.statusCode >= 300 && details.statusCode < 400) return;
+      if (isPrerenderOrNonOutermost(details)) return;
+      if (HTTP_REDIRECT_STATUS_CODES.has(details.statusCode)) return;
       const filtered = extractAllowedResponseHeaders(details.responseHeaders);
       const responseOrigin = analyzeUrl(details.url).origin || undefined;
       // Explicitly record captured: true even if the server returned zero security headers!
@@ -914,14 +931,14 @@ export function registerNavigationListeners(): void {
   // 3. Reset transient per-navigation state & cancel in-flight scans on ANY top-level navigation
   //    (including navigating from a website to chrome://newtab, about:blank, or file://)
   api.webNavigation?.onBeforeNavigate.addListener((details) => {
-    if (details.frameId !== 0) return;
+    if (details.frameId !== 0 || isPrerenderOrNonOutermost(details)) return;
     const isWebTarget = details.url.startsWith('http://') || details.url.startsWith('https://');
     invalidateTabState(details.tabId, { clearBadge: !isWebTarget });
   });
 
   // 4. Record browser navigation transition qualifiers (client/JS redirect vs server redirect)
   api.webNavigation?.onCommitted.addListener((details) => {
-    if (details.frameId !== 0) return;
+    if (details.frameId !== 0 || isPrerenderOrNonOutermost(details)) return;
     if (!details.url.startsWith('http://') && !details.url.startsWith('https://')) {
       invalidateTabState(details.tabId, { clearBadge: true });
       return;
@@ -942,7 +959,7 @@ export function registerNavigationListeners(): void {
 
   // 5. Trigger automatic scan when page load completes
   api.webNavigation?.onCompleted.addListener((details) => {
-    if (details.frameId !== 0) return;
+    if (details.frameId !== 0 || isPrerenderOrNonOutermost(details)) return;
     if (!details.url.startsWith('http://') && !details.url.startsWith('https://')) return;
     void (async () => {
       try {
@@ -957,9 +974,12 @@ export function registerNavigationListeners(): void {
 
   // 6. Handle Single-Page Application (SPA) history.pushState / replaceState navigations
   api.webNavigation?.onHistoryStateUpdated.addListener((details) => {
-    if (details.frameId !== 0) return;
+    if (details.frameId !== 0 || isPrerenderOrNonOutermost(details)) return;
     if (!details.url.startsWith('http://') && !details.url.startsWith('https://')) return;
     invalidateTabState(details.tabId, { keepHeadersAndRedirects: true });
+    // Clear stale landing HTTP redirect hops and client_redirect qualifiers on SPA route changes
+    tabRedirects.delete(details.tabId);
+    tabNavMeta.delete(details.tabId);
     void (async () => {
       try {
         const settings = await loadUserSettings();
@@ -979,9 +999,7 @@ export function registerNavigationListeners(): void {
   const purgeClosedTab = (tabId: number) => {
     invalidateTabState(tabId);
     notifiedOrigins.delete(tabId);
-    for (const key of formWarningTimestamps.keys()) {
-      if (key.startsWith(`${tabId}:`)) formWarningTimestamps.delete(key);
-    }
+    formWarningTimestamps.delete(String(tabId));
     for (const [token, record] of pendingWarnings.entries()) {
       if (record.warning.tabId === tabId) {
         pendingWarnings.delete(token);

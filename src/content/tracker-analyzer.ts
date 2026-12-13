@@ -34,6 +34,7 @@ const TERMS_TEXT_REGEX = /\bterms\s+of\s+(?:service|use)\b/i;
 const HIDDEN_IFRAME_STYLE_PATTERNS = [
   /display\s*:\s*none|visibility\s*:\s*hidden/,
   /opacity\s*:\s*0\b|(?:left|top)\s*:\s*-\d{3,}px/,
+  /(?:^|;)\s*(?:width|height)\s*:\s*0(?:px|%|rem|em)?\b/,
 ];
 
 const MAX_INLINE_SCRIPTS_SCANNED = 80;
@@ -85,7 +86,7 @@ export function collectPageResources(
   try {
     if (typeof win.performance?.getEntriesByType === 'function') {
       const entries = win.performance.getEntriesByType('resource') as PerformanceResourceTiming[];
-      for (const entry of entries.slice(0, 400)) {
+      for (const entry of entries.slice(-400)) {
         const type = entry.initiatorType || 'other';
         const isActive =
           type === 'script' ||
@@ -260,6 +261,7 @@ function parseTinyDimensionAttr(raw: string | null): boolean {
 }
 
 function isHiddenIframe(iframe: Element): boolean {
+  if (iframe.hasAttribute('hidden')) return true;
   if (parseTinyDimensionAttr(iframe.getAttribute('width'))) return true;
   if (parseTinyDimensionAttr(iframe.getAttribute('height'))) return true;
   const style = (iframe.getAttribute('style') ?? '').toLowerCase();

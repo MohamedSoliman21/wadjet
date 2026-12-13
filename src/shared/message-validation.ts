@@ -259,7 +259,13 @@ function validateSnapshotResources(rawResources: unknown[]): PageResourceRecord[
     const sanitizedUrl = rawUrl ? sanitizeSafeHttpUrl(rawUrl) : null;
     const initiatorType = safeStr(item.initiatorType, 64);
     if (sanitizedUrl && initiatorType) {
-      resources.push({ url: sanitizedUrl, initiatorType });
+      try {
+        const parsed = new URL(sanitizedUrl);
+        // Strip query strings at the validation boundary for privacy hygiene
+        resources.push({ url: `${parsed.origin}${parsed.pathname}`, initiatorType });
+      } catch {
+        // Ignore malformed URL
+      }
     }
   }
   return resources;
@@ -547,14 +553,18 @@ export function resolveSenderContext(
   return null;
 }
 
-function sameOriginAndPath(urlA: string, urlB: string): boolean {
+function sameOriginPathAndQuery(urlA: string, urlB: string): boolean {
   const cleanA = sanitizeSafeHttpUrl(urlA);
   const cleanB = sanitizeSafeHttpUrl(urlB);
   if (!cleanA || !cleanB) return false;
   try {
     const parsedA = new URL(cleanA);
     const parsedB = new URL(cleanB);
-    return parsedA.origin === parsedB.origin && parsedA.pathname === parsedB.pathname;
+    return (
+      parsedA.origin === parsedB.origin &&
+      parsedA.pathname === parsedB.pathname &&
+      parsedA.search === parsedB.search
+    );
   } catch {
     return false;
   }
@@ -562,8 +572,8 @@ function sameOriginAndPath(urlA: string, urlB: string): boolean {
 
 /**
  * Verifies that a content-script snapshot URL actually belongs to the sender tab/frame
- * (same origin + path ignoring fragment) so stale or spoofed messages cannot overwrite
- * reports for another document. When both `senderUrl` and `tabUrl` are present, both must match.
+ * (same origin, path, and query string ignoring fragment) so stale or spoofed messages
+ * cannot overwrite reports or strip malicious query parameters.
  */
 export function doesSnapshotMatchSenderUrl(
   snapshotUrl: string,
@@ -571,10 +581,10 @@ export function doesSnapshotMatchSenderUrl(
   tabUrl?: string
 ): boolean {
   if (!senderUrl && !tabUrl) return false;
-  if (senderUrl && !sameOriginAndPath(snapshotUrl, senderUrl)) {
+  if (senderUrl && !sameOriginPathAndQuery(snapshotUrl, senderUrl)) {
     return false;
   }
-  if (tabUrl && !sameOriginAndPath(snapshotUrl, tabUrl)) {
+  if (tabUrl && !sameOriginPathAndQuery(snapshotUrl, tabUrl)) {
     return false;
   }
   return true;

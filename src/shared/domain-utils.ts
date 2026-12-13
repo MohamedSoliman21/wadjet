@@ -93,6 +93,19 @@ const MULTI_PART_PUBLIC_SUFFIXES = new Set([
   'ngrok.io',
   'ngrok-free.app',
   'trycloudflare.com',
+  'onrender.com',
+  'fly.dev',
+  'duckdns.org',
+  'blob.core.windows.net',
+  'storage.googleapis.com',
+  'r2.dev',
+  'railway.app',
+  'glitch.me',
+  'surge.sh',
+  'ddns.net',
+  'hopto.org',
+  'no-ip.org',
+  'eu.org',
 ]);
 
 export function isLocalhostHostFast(hostname: string): boolean {
@@ -117,6 +130,17 @@ export function extractRegistrableDomainFast(hostname: string): string {
 
   const parts = clean.split('.').filter(Boolean);
   if (parts.length <= 2) return clean;
+
+  // Handle 4-part regional AWS S3 endpoints (e.g. bucket.s3.us-east-1.amazonaws.com) and Azure Blob
+  if (parts.length >= 5) {
+    const lastFour = parts.slice(-4).join('.');
+    if (
+      MULTI_PART_PUBLIC_SUFFIXES.has(lastFour) ||
+      /^s3\.[a-z0-9-]+\.amazonaws\.com$/.test(lastFour)
+    ) {
+      return parts.slice(-5).join('.');
+    }
+  }
 
   const lastThree = parts.slice(-3).join('.');
   if (MULTI_PART_PUBLIC_SUFFIXES.has(lastThree)) {

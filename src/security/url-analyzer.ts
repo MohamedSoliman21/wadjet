@@ -221,7 +221,16 @@ function decodePunycode(input: string, index: number, output: number[]): number[
 }
 
 function isInvalidCodePoint(n: number): boolean {
-  return n < 0x80 || n > MAX_UNICODE || (n >= 0xd800 && n <= 0xdfff);
+  return (
+    n < 0x80 ||
+    (n >= 0x80 && n <= 0x9f) || // C1 control characters
+    n === 0x061c || // Arabic Letter Mark
+    (n >= 0x200e && n <= 0x200f) || // LRM / RLM
+    (n >= 0x202a && n <= 0x202e) || // BiDi embedding / override controls (incl. RLO U+202E)
+    (n >= 0x2066 && n <= 0x2069) || // BiDi isolate controls
+    n > MAX_UNICODE ||
+    (n >= 0xd800 && n <= 0xdfff)
+  );
 }
 
 /**
@@ -658,6 +667,7 @@ function collectSuspiciousUrlPatterns(params: {
   scriptsDetected: string[];
   hasUnicodeNormalizationAnomaly: boolean;
   subdomainDepth: number;
+  port: string;
   hostname: string;
   registrableDomain: string;
   normalizedPathname: string;
@@ -666,53 +676,54 @@ function collectSuspiciousUrlPatterns(params: {
   trimmedLength: number;
   search: string;
 }): string[] {
-  const suspiciousPatterns: string[] = [];
-  if (params.hasUserInfoAtSymbol) {
-    suspiciousPatterns.push('Embedded credentials or deceptive "@" syntax in URL authority');
-  }
-  if (params.isIpAddress && !params.isLocalhost) {
-    suspiciousPatterns.push('Direct IP address used instead of a registered domain name');
-  }
-  if (params.isPunycode || params.hasNonAsciiHostname) {
-    suspiciousPatterns.push(
-      'Internationalized domain name (IDN/Punycode) present — verify spelling carefully'
-    );
-  }
-  if (params.hasMixedScripts) {
-    suspiciousPatterns.push(
-      `Mixed Unicode character scripts detected in hostname (${params.scriptsDetected.join(' + ')}) — potential homograph attack`
-    );
-  }
-  if (params.hasUnicodeNormalizationAnomaly) {
-    suspiciousPatterns.push(
-      'Unicode normalization anomaly detected in hostname (compatibility or confusable form)'
-    );
-  }
-  if (params.subdomainDepth >= 4) {
-    suspiciousPatterns.push(`Unusually deep subdomain hierarchy (${params.subdomainDepth} levels)`);
-  }
-  if (params.hostname.includes('--') && !params.isPunycode) {
-    suspiciousPatterns.push('Multiple consecutive hyphens in hostname');
-  }
   const hyphenCount = (params.registrableDomain.match(/-/g) ?? []).length;
-  if (hyphenCount >= 3) {
-    suspiciousPatterns.push(`Registrable domain contains many hyphens (${hyphenCount})`);
-  }
-  if (hasDoubleFileExtension(params.normalizedPathname)) {
-    suspiciousPatterns.push('Suspicious double file extension in URL path');
-  }
-  if (
-    params.subdomain &&
+  const hasSuspiciousCredentialSubdomain =
+    Boolean(params.subdomain) &&
     CREDENTIAL_PATH_REGEX.test(params.subdomain) &&
-    (params.suspiciousTld || hyphenCount >= 2 || params.subdomainDepth >= 3)
-  ) {
-    suspiciousPatterns.push(
-      'Account-verification language combined with suspicious subdomain structure'
-    );
-  }
-  if (params.trimmedLength > 350) {
-    suspiciousPatterns.push(`Unusually long URL (${params.trimmedLength} characters)`);
-  }
+    (params.suspiciousTld || hyphenCount >= 2 || params.subdomainDepth >= 3);
+  const hasNonStandardPort =
+    Boolean(params.port) && params.port !== '80' && params.port !== '443' && !params.isLocalhost;
+
+  const checks: Array<[boolean, string]> = [
+    [params.hasUserInfoAtSymbol, 'Embedded credentials or deceptive "@" syntax in URL authority'],
+    [
+      params.isIpAddress && !params.isLocalhost,
+      'Direct IP address used instead of a registered domain name',
+    ],
+    [
+      params.isPunycode || params.hasNonAsciiHostname,
+      'Internationalized domain name (IDN/Punycode) present — verify spelling carefully',
+    ],
+    [
+      params.hasMixedScripts,
+      `Mixed Unicode character scripts detected in hostname (${params.scriptsDetected.join(' + ')}) — potential homograph attack`,
+    ],
+    [
+      params.hasUnicodeNormalizationAnomaly,
+      'Unicode normalization anomaly detected in hostname (compatibility or confusable form)',
+    ],
+    [
+      params.subdomainDepth >= 4,
+      `Unusually deep subdomain hierarchy (${params.subdomainDepth} levels)`,
+    ],
+    [
+      params.hostname.includes('--') && !params.isPunycode,
+      'Multiple consecutive hyphens in hostname',
+    ],
+    [hyphenCount >= 3, `Registrable domain contains many hyphens (${hyphenCount})`],
+    [
+      hasDoubleFileExtension(params.normalizedPathname),
+      'Suspicious double file extension in URL path',
+    ],
+    [
+      hasSuspiciousCredentialSubdomain,
+      'Account-verification language combined with suspicious subdomain structure',
+    ],
+    [params.trimmedLength > 350, `Unusually long URL (${params.trimmedLength} characters)`],
+    [hasNonStandardPort, `Non-standard network port (:${params.port}) in website address`],
+  ];
+
+  const suspiciousPatterns = checks.filter(([matched]) => matched).map(([, message]) => message);
   if (
     /%[0-9a-fA-F]{2}(?:[^/]*%[0-9a-fA-F]{2}){10,}/.test(params.normalizedPathname + params.search)
   ) {
@@ -851,6 +862,7 @@ export function analyzeUrl(rawUrl: string): NormalizedUrlInfo {
     scriptsDetected,
     hasUnicodeNormalizationAnomaly,
     subdomainDepth,
+    port: parsed.port,
     hostname,
     registrableDomain,
     normalizedPathname,

@@ -27,6 +27,7 @@ export const WarningApp: React.FC = () => {
   const [loading, setLoading] = useState(Boolean(token));
   const [showProceedPanel, setShowProceedPanel] = useState(false);
   const [proceeding, setProceeding] = useState(false);
+  const [proceedError, setProceedError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -59,6 +60,7 @@ export const WarningApp: React.FC = () => {
   const handleProceedAnyway = async () => {
     if (!token || proceeding) return;
     setProceeding(true);
+    setProceedError(null);
     try {
       const targetUrl = await requestProceedAnyway(token);
       const safeUrl = targetUrl ? sanitizeSafeHttpUrl(targetUrl) : null;
@@ -66,6 +68,9 @@ export const WarningApp: React.FC = () => {
         window.location.replace(safeUrl);
         return;
       }
+      setProceedError(
+        'This warning session has expired or could not be verified. Return to safety or reload the page.'
+      );
     } finally {
       setProceeding(false);
     }
@@ -281,6 +286,11 @@ export const WarningApp: React.FC = () => {
                 >
                   {proceeding ? 'Continuing...' : `Proceed to ${warning.domain} Anyway (Unsafe)`}
                 </button>
+                {proceedError && (
+                  <p role="alert" className="mt-2.5 text-xs font-medium text-amber-300">
+                    {proceedError}
+                  </p>
+                )}
               </div>
             )}
 

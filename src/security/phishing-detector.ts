@@ -133,15 +133,49 @@ function isOfficialBrandDomain(registrableDomain: string, brand: ProtectedBrand)
   );
 }
 
+const COMMON_WORD_EXCLUSIONS = new Set([
+  'apply',
+  'ample',
+  'maple',
+  'phase',
+  'case',
+  'chose',
+  'chaste',
+  'strip',
+  'strife',
+  'stipe',
+  'steam',
+  'stream',
+  'stead',
+  'steal',
+]);
+
+function hasTokenMatch(rawLabel: string, rawKeyword: string, skeletonKeyword: string): boolean {
+  const tokens = rawLabel
+    .toLowerCase()
+    .split(/[^a-z0-9\p{L}]+/u)
+    .filter(Boolean);
+  for (const tok of tokens) {
+    if (tok === rawKeyword || normalizeHomoglyphSkeleton(tok) === skeletonKeyword) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function checkTyposquatMatch(
   brand: (typeof PROTECTED_BRANDS)[number],
+  rawKeyword: string,
+  brandKey: string,
   skeletonBase: string,
   registrableDomain: string,
   findings: SecurityFinding[],
   impersonationSignals: string[]
 ): { lookalikeTarget: string; lookalikeDistance: number } | null {
-  const brandKey = brand.keyword;
-  if (brandKey.length < 5 || Math.abs(skeletonBase.length - brandKey.length) > 2) {
+  if (rawKeyword.length < 5 || Math.abs(skeletonBase.length - brandKey.length) > 2) {
+    return null;
+  }
+  if (COMMON_WORD_EXCLUSIONS.has(skeletonBase)) {
     return null;
   }
   const dist = levenshteinDistance(skeletonBase, brandKey);
@@ -252,6 +286,50 @@ function checkCredentialHarvestingRisk(
   return true;
 }
 
+function checkBrandImpersonationForKeyword(
+  brand: (typeof PROTECTED_BRANDS)[number],
+  rawKeyword: string,
+  ctx: {
+    urlInfo: NormalizedUrlInfo;
+    domainBaseLabel: string;
+    skeletonBase: string;
+    fullHostSkeleton: string;
+    subdomainLower: string;
+    pathLower: string;
+  },
+  findings: SecurityFinding[],
+  impersonationSignals: string[]
+): { lookalikeTarget: string; lookalikeDistance?: number } | null {
+  const { urlInfo, skeletonBase } = ctx;
+  const brandKey = normalizeHomoglyphSkeleton(rawKeyword);
+
+  const checks = [
+    () => checkVisualHomoglyph(brand, rawKeyword, brandKey, ctx, findings, impersonationSignals),
+    () =>
+      checkUnofficialBrandDomain(brand, rawKeyword, brandKey, ctx, findings, impersonationSignals),
+    () =>
+      checkTyposquatMatch(
+        brand,
+        rawKeyword,
+        brandKey,
+        skeletonBase,
+        urlInfo.registrableDomain,
+        findings,
+        impersonationSignals
+      ),
+    () => checkBrandSubdomain(brand, rawKeyword, brandKey, ctx, findings, impersonationSignals),
+    () =>
+      checkCompoundBrandDomain(brand, rawKeyword, brandKey, ctx, findings, impersonationSignals),
+  ];
+
+  for (const check of checks) {
+    const result = check();
+    if (result) return result;
+  }
+
+  return null;
+}
+
 function checkBrandImpersonationForBrand(
   brand: (typeof PROTECTED_BRANDS)[number],
   ctx: {
@@ -265,33 +343,24 @@ function checkBrandImpersonationForBrand(
   findings: SecurityFinding[],
   impersonationSignals: string[]
 ): { lookalikeTarget: string; lookalikeDistance?: number } | null {
-  const { urlInfo, skeletonBase } = ctx;
-
-  const checks = [
-    () => checkVisualHomoglyph(brand, ctx, findings, impersonationSignals),
-    () => checkUnofficialBrandDomain(brand, ctx, findings, impersonationSignals),
-    () =>
-      checkTyposquatMatch(
-        brand,
-        skeletonBase,
-        urlInfo.registrableDomain,
-        findings,
-        impersonationSignals
-      ),
-    () => checkBrandSubdomain(brand, ctx, findings, impersonationSignals),
-    () => checkCompoundBrandDomain(brand, ctx, findings, impersonationSignals),
-  ];
-
-  for (const check of checks) {
-    const result = check();
+  const keywords = [brand.keyword, ...(brand.aliases ?? [])];
+  for (const rawKeyword of keywords) {
+    const result = checkBrandImpersonationForKeyword(
+      brand,
+      rawKeyword,
+      ctx,
+      findings,
+      impersonationSignals
+    );
     if (result) return result;
   }
-
   return null;
 }
 
 function checkVisualHomoglyph(
   brand: (typeof PROTECTED_BRANDS)[number],
+  rawKeyword: string,
+  brandKey: string,
   ctx: {
     urlInfo: NormalizedUrlInfo;
     domainBaseLabel: string;
@@ -301,11 +370,10 @@ function checkVisualHomoglyph(
   impersonationSignals: string[]
 ): { lookalikeTarget: string; lookalikeDistance: number } | null {
   const { urlInfo, domainBaseLabel, skeletonBase } = ctx;
-  const brandKey = brand.keyword;
 
   const isMatch =
     skeletonBase === brandKey &&
-    (domainBaseLabel !== brandKey ||
+    (domainBaseLabel !== rawKeyword ||
       urlInfo.isPunycode ||
       urlInfo.hasMixedScripts ||
       urlInfo.hasUnicodeNormalizationAnomaly);
@@ -339,6 +407,8 @@ function checkVisualHomoglyph(
 
 function checkUnofficialBrandDomain(
   brand: (typeof PROTECTED_BRANDS)[number],
+  rawKeyword: string,
+  brandKey: string,
   ctx: {
     urlInfo: NormalizedUrlInfo;
     skeletonBase: string;
@@ -348,9 +418,8 @@ function checkUnofficialBrandDomain(
   impersonationSignals: string[]
 ): { lookalikeTarget: string; lookalikeDistance: number } | null {
   const { urlInfo, skeletonBase, pathLower } = ctx;
-  const brandKey = brand.keyword;
 
-  if (skeletonBase !== brandKey || brandKey.length < 4) return null;
+  if (skeletonBase !== brandKey || rawKeyword.length < 3) return null;
 
   const hasActionPath = PHISHING_ACTION_TOKENS.some((token) => pathLower.includes(token));
 
@@ -382,6 +451,8 @@ function isAnyOfficialBrandDomain(registrableDomain: string): boolean {
 
 function checkBrandSubdomain(
   brand: (typeof PROTECTED_BRANDS)[number],
+  rawKeyword: string,
+  brandKey: string,
   ctx: {
     urlInfo: NormalizedUrlInfo;
     subdomainLower: string;
@@ -390,15 +461,13 @@ function checkBrandSubdomain(
   impersonationSignals: string[]
 ): { lookalikeTarget: string } | null {
   const { urlInfo, subdomainLower } = ctx;
-  const brandKey = brand.keyword;
 
   // Avoid false-positiving legitimate cross-brand partner subdomains (e.g., apple.amazon.com)
   if (isAnyOfficialBrandDomain(urlInfo.registrableDomain)) return null;
 
+  // Require token-boundary match so "purchase.merchant.example" does NOT false-positive on "chase"
   const brandInSubdomain =
-    brandKey.length >= 4 &&
-    (subdomainLower.includes(brandKey) ||
-      normalizeHomoglyphSkeleton(subdomainLower).includes(brandKey));
+    rawKeyword.length >= 3 && hasTokenMatch(subdomainLower, rawKeyword, brandKey);
 
   if (!brandInSubdomain) return null;
 
@@ -424,8 +493,11 @@ function checkBrandSubdomain(
 
 function checkCompoundBrandDomain(
   brand: (typeof PROTECTED_BRANDS)[number],
+  rawKeyword: string,
+  brandKey: string,
   ctx: {
     urlInfo: NormalizedUrlInfo;
+    domainBaseLabel: string;
     skeletonBase: string;
     fullHostSkeleton: string;
     pathLower: string;
@@ -433,13 +505,14 @@ function checkCompoundBrandDomain(
   findings: SecurityFinding[],
   impersonationSignals: string[]
 ): { lookalikeTarget: string } | null {
-  const { urlInfo, skeletonBase, fullHostSkeleton, pathLower } = ctx;
-  const brandKey = brand.keyword;
+  const { urlInfo, domainBaseLabel, skeletonBase, fullHostSkeleton, pathLower } = ctx;
 
+  // Require token-boundary match (e.g. "cloudflare-login", "dhl-tracking") so ordinary words
+  // like "purchase-support" ("chase") or "pineapple-store" ("apple") do NOT false-positive.
   const brandInCompoundDomain =
-    brandKey.length >= 4 &&
-    skeletonBase.includes(brandKey) &&
-    skeletonBase.length > brandKey.length;
+    rawKeyword.length >= 3 &&
+    skeletonBase.length > brandKey.length &&
+    hasTokenMatch(domainBaseLabel, rawKeyword, brandKey);
 
   if (!brandInCompoundDomain) return null;
 
@@ -488,8 +561,9 @@ export function analyzePhishingRisk(
   const impersonationSignals: string[] = [];
   let lookalikeTarget: string | undefined;
   let lookalikeDistance: number | undefined;
-  const homographRisk =
-    urlInfo.isPunycode || urlInfo.hasMixedScripts || urlInfo.hasUnicodeNormalizationAnomaly;
+  // Only true mixed-script or Unicode normalization anomalies count as homograph risk;
+  // ordinary single-script IDNs (e.g. münchen.de, 日本語.jp) must not trigger critical interstitials.
+  const homographRisk = urlInfo.hasMixedScripts || urlInfo.hasUnicodeNormalizationAnomaly;
 
   if (!urlInfo.isWebUrl || urlInfo.isLocalhost) {
     return {

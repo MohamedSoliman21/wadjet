@@ -25,7 +25,8 @@ export function shouldWarnBeforeSubmit(form: DetectedForm): boolean {
   if (!hasHighSensitivity) return false;
 
   if (form.isInsecureHttpSubmission) return true;
-  if (form.destinationMutated) return true;
+  if (form.method === 'GET') return true;
+  if (form.destinationMutated && (form.isCrossDomain || form.isInsecureHttpSubmission)) return true;
   if (form.isJavascriptAction) return true;
   if (form.riskLevel === 'high') return true;
   if (form.isCrossDomain && !form.isRecognizedPaymentProcessor) return true;
@@ -441,9 +442,9 @@ export function installSubmissionMonitor(
     const inspected = inspectCurrentSubmission(form, submitter, fallbackAction, fallbackMethod);
 
     // Check pinned approval: only allow if BOTH actionUrl AND method match what the user approved
+    // Keep the approval entry until bubble-phase verification completes so post-approval mutations are caught.
     const approved = approvedSubmissions.get(form);
     if (approved?.actionUrl === inspected.actionUrl && approved.method === inspected.method) {
-      approvedSubmissions.delete(form);
       return;
     }
 
@@ -467,12 +468,36 @@ export function installSubmissionMonitor(
     );
   };
 
-  doc.addEventListener('click', handleClick, true);
-  doc.addEventListener('submit', handleSubmit as EventListener, true);
+  // Attach capture listeners on `window` (when available) at document_start so hostile webpage
+  // `window.addEventListener('submit', e => e.stopPropagation(), true)` cannot blind Wadjet.
+  const eventTarget: EventTarget = doc.defaultView ?? doc;
+
+  // Defense-in-depth bubble-phase check: if a hostile page listener mutated form.action or
+  // form.method AFTER the user approved submission, abort before the browser sends the request.
+  const handleBubbleVerify = (event: SubmitEvent) => {
+    if (!options.isEnabled() || event.defaultPrevented) return;
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const approved = approvedSubmissions.get(form);
+    if (!approved) return;
+    approvedSubmissions.delete(form);
+    const live = inspectCurrentSubmission(form, event.submitter ?? null, null, null);
+    if (live.actionUrl !== approved.actionUrl || live.method !== approved.method) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const currentDomain = doc.location?.hostname || window.location.hostname;
+      promptAndVerifySubmission(form, event.submitter ?? null, live, currentDomain, null, null);
+    }
+  };
+
+  eventTarget.addEventListener('click', handleClick, true);
+  eventTarget.addEventListener('submit', handleSubmit as EventListener, true);
+  eventTarget.addEventListener('submit', handleBubbleVerify as EventListener, false);
 
   return () => {
-    doc.removeEventListener('click', handleClick, true);
-    doc.removeEventListener('submit', handleSubmit as EventListener, true);
+    eventTarget.removeEventListener('click', handleClick, true);
+    eventTarget.removeEventListener('submit', handleSubmit as EventListener, true);
+    eventTarget.removeEventListener('submit', handleBubbleVerify as EventListener, false);
     clearPendingSubmitterFallback();
     dismissActiveDialog();
   };

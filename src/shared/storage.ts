@@ -58,7 +58,10 @@ export function sanitizeSettings(raw: unknown): UserSettings {
       case 'urlhausAuthKey':
       case 'safeBrowsingApiKey':
         if (typeof val === 'string') {
-          result[key] = val.trim().slice(0, 256);
+          // Strip ASCII control characters (CR/LF/NUL) so header injection/fetch TypeError cannot occur
+          // eslint-disable-next-line no-control-regex
+          const cleaned = val.replace(/[\u0000-\u001F\u007F]/g, '');
+          result[key] = cleaned.trim().slice(0, 256);
         }
         break;
     }
@@ -92,15 +95,21 @@ export async function loadUserSettings(): Promise<UserSettings> {
   }
 }
 
-export async function saveUserSettings(partial: Partial<UserSettings>): Promise<UserSettings> {
-  const current = await loadUserSettings();
-  const merged = sanitizeSettings({ ...current, ...partial });
+let settingsWriteQueue: Promise<unknown> = Promise.resolve();
 
-  const api = getBrowserApi();
-  if (api?.storage?.local) {
-    await api.storage.local.set({ [SETTINGS_STORAGE_KEY]: merged });
-  }
-  return merged;
+export async function saveUserSettings(partial: Partial<UserSettings>): Promise<UserSettings> {
+  const run = settingsWriteQueue.then(async () => {
+    const current = await loadUserSettings();
+    const merged = sanitizeSettings({ ...current, ...partial });
+
+    const api = getBrowserApi();
+    if (api?.storage?.local) {
+      await api.storage.local.set({ [SETTINGS_STORAGE_KEY]: merged });
+    }
+    return merged;
+  });
+  settingsWriteQueue = run.catch(() => {});
+  return run;
 }
 
 export async function resetUserSettings(): Promise<UserSettings> {
@@ -113,19 +122,27 @@ export async function resetUserSettings(): Promise<UserSettings> {
 }
 
 /**
- * Configures MV3 storage.session to be accessible ONLY from
+ * Configures MV3 storage.local and storage.session to be accessible ONLY from
  * privileged extension contexts (background worker & extension UI pages), never content scripts.
+ * storage.local defaults to TRUSTED_AND_UNTRUSTED_CONTEXTS in Chrome, so locking it is
+ * essential to prevent compromised webpage renderers from reading API keys or tampering with settings.
  * storage.session is strictly volatile (RAM-only, never written to disk, cleared on browser exit).
  */
 export async function hardenVolatileSessionStorage(): Promise<void> {
   const api = getBrowserApi();
-  if (!api?.storage?.session || typeof api.storage.session.setAccessLevel !== 'function') {
-    return;
+  if (api?.storage?.local && typeof api.storage.local.setAccessLevel === 'function') {
+    try {
+      await api.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    } catch (error) {
+      safeLogger.warn('storage', 'Could not lock local storage access level', error);
+    }
   }
-  try {
-    await api.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-  } catch (error) {
-    safeLogger.warn('storage', 'Could not lock session storage access level', error);
+  if (api?.storage?.session && typeof api.storage.session.setAccessLevel === 'function') {
+    try {
+      await api.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    } catch (error) {
+      safeLogger.warn('storage', 'Could not lock session storage access level', error);
+    }
   }
 }
 

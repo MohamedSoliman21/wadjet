@@ -38,7 +38,12 @@ async function handlePageSnapshotMessage(
     safeLogger.warn('messaging', 'Rejected stale or URL-mismatched content snapshot');
     return { ok: false, error: 'Snapshot URL does not match active sender context' };
   }
-  const report = await handleContentSnapshot(tabId, message.payload, sender.documentId);
+  const authoritativeUrl = sender.tab?.url ?? sender.url ?? message.payload.url;
+  const report = await handleContentSnapshot(
+    tabId,
+    { ...message.payload, url: authoritativeUrl },
+    sender.documentId
+  );
   return { ok: true, report };
 }
 
@@ -127,7 +132,7 @@ export async function dispatchRuntimeMessage(
       return handlePageSnapshotMessage(message, sender);
     case 'WADJET_FORM_SUBMIT_WARNING_TRIGGERED': {
       const tabId = sender.tab?.id;
-      if (tabId !== undefined) {
+      if (tabId !== undefined && sender.tab?.active !== false) {
         await handleFormSubmitWarning(tabId, message.payload);
       }
       return { ok: true, report: null };

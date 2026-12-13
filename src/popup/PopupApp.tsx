@@ -373,6 +373,24 @@ export const PopupApp: React.FC = () => {
           </div>
         )}
 
+        {/* Unavailable / Empty Report Fallback */}
+        {!loading && !error && !report && (
+          <output className="block rounded-xl border border-[#1E2D4A] bg-[#111B2E] p-4 text-center">
+            <p className="text-xs font-semibold text-slate-200">Scan Data Unavailable</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              Wadjet could not retrieve a live scan for this tab. Click Rescan to retry.
+            </p>
+            <button
+              type="button"
+              onClick={() => rescan()}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Rescan Page
+            </button>
+          </output>
+        )}
+
         {/* Unsupported Page State */}
         {!loading && report?.status === 'unsupported' && (
           <div className="rounded-xl border border-[#1E2D4A] bg-[#111B2E] p-4 text-center">

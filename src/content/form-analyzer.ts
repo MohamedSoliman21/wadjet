@@ -30,12 +30,16 @@ const ADDRESS_AUTOCOMPLETE_TOKENS = new Set([
   'billing',
 ]);
 
+const PASSWORD_ATTR_PATTERNS = [
+  /\b(?:password|passwd|passcode|passphrase|pwd|otp|2fa|mfa)\b/i,
+  /\b(?:pin[-_ ]?code|one[-_ ]?time|security[-_ ]?code)\b/i,
+];
 const PAYMENT_ATTR_PATTERNS = [
   /card[-_ ]?(?:num|no|number|holder|exp)|credit[-_ ]?card/i,
-  /cvv|cvc|csc|iban|routing[-_ ]?number|account[-_ ]?number|pan\b/i,
+  /\b(?:cvv|cvc|csc|iban|pan)\b|routing[-_ ]?number|account[-_ ]?number/i,
 ];
 const EMAIL_ATTR_REGEX = /(?:e-?mail|email[-_ ]?addr)/i;
-const PHONE_ATTR_REGEX = /(?:phone|mobile|tel(?:ephone)?|cell)/i;
+const PHONE_ATTR_REGEX = /\b(?:phone|mobile|tel(?:ephone)?|cell(?:phone)?)\b/i;
 const ADDRESS_ATTR_REGEX =
   /(?:street|address|postal|zip[-_ ]?code|billing[-_ ]?addr|shipping[-_ ]?addr)/i;
 const PERSONAL_ID_ATTR_PATTERNS = [
@@ -135,12 +139,44 @@ function classifyByAutocomplete(autocomplete: string): SensitiveFieldType | null
 }
 
 function classifyByDescriptor(descriptor: string): SensitiveFieldType | null {
+  if (PASSWORD_ATTR_PATTERNS.some((re) => re.test(descriptor))) return 'password';
   if (PAYMENT_ATTR_PATTERNS.some((re) => re.test(descriptor))) return 'payment_card';
   if (PERSONAL_ID_ATTR_PATTERNS.some((re) => re.test(descriptor))) return 'personal_id';
   if (EMAIL_ATTR_REGEX.test(descriptor)) return 'email';
   if (PHONE_ATTR_REGEX.test(descriptor)) return 'phone';
   if (ADDRESS_ATTR_REGEX.test(descriptor)) return 'address';
   return null;
+}
+
+function getAssociatedLabelText(el: Element): string {
+  const parts: string[] = [];
+  const parentLabel = el.closest?.('label');
+  if (parentLabel?.textContent) {
+    parts.push(parentLabel.textContent.slice(0, 120));
+  }
+  const id = el.getAttribute('id')?.trim();
+  const doc = el.ownerDocument;
+  if (id && id.length <= 128 && doc) {
+    const escapedId = id.replace(/["\\\n\r]/g, String.raw`\$&`);
+    try {
+      const explicitLabel = doc.querySelector(`label[for="${escapedId}"]`);
+      if (explicitLabel?.textContent) {
+        parts.push(explicitLabel.textContent.slice(0, 120));
+      }
+    } catch {
+      // Ignore invalid selector edge cases
+    }
+  }
+  const labelledBy = el.getAttribute('aria-labelledby')?.trim();
+  if (labelledBy && doc) {
+    for (const refId of labelledBy.split(/\s+/).slice(0, 3)) {
+      const refEl = doc.getElementById(refId);
+      if (refEl?.textContent) {
+        parts.push(refEl.textContent.slice(0, 120));
+      }
+    }
+  }
+  return parts.join(' ');
 }
 
 /**
@@ -176,6 +212,7 @@ export function classifyControlMetadata(el: Element): SensitiveFieldType | null 
     el.getAttribute('id') ?? '',
     el.getAttribute('placeholder') ?? '',
     el.getAttribute('aria-label') ?? '',
+    getAssociatedLabelText(el),
   ].join(' ');
 
   return classifyByDescriptor(descriptor);

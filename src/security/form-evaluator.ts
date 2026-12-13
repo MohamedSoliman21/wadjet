@@ -138,6 +138,7 @@ function applyCrossDomainRisk(params: {
 }
 
 function evaluatePrimaryDestinationRisk(params: {
+  method: string;
   isInsecureHttpSubmission: boolean;
   destinationMutated: boolean;
   previousActionUrl?: string;
@@ -151,6 +152,7 @@ function evaluatePrimaryDestinationRisk(params: {
   pageRegDomain: string;
 }): { riskLevel: DetectedForm['riskLevel']; riskReasons: string[] } {
   const {
+    method,
     isInsecureHttpSubmission,
     destinationMutated,
     previousActionUrl,
@@ -175,8 +177,20 @@ function evaluatePrimaryDestinationRisk(params: {
     riskReasons.push('Form destination uses unencrypted HTTP.');
   }
 
+  const hasCredentialOrPayment =
+    sensitiveFields.includes('password') ||
+    sensitiveFields.includes('payment_card') ||
+    sensitiveFields.includes('personal_id');
+  if (method.toUpperCase() === 'GET' && hasCredentialOrPayment) {
+    riskLevel = elevateRisk(riskLevel, 'high');
+    riskReasons.push(
+      'Form uses HTTP GET with sensitive fields, which exposes entered credentials or payment data in the URL query string and browser history.'
+    );
+  }
+
   if (destinationMutated) {
-    riskLevel = elevateRisk(riskLevel, hasHighSensitivity ? 'high' : 'caution');
+    const isRiskyMutation = isCrossDomain || isInsecureHttpSubmission;
+    riskLevel = elevateRisk(riskLevel, isRiskyMutation && hasHighSensitivity ? 'high' : 'caution');
     const prevSuffix = previousActionUrl ? ` (was ${previousActionUrl})` : '';
     riskReasons.push(`Form destination changed dynamically after page load${prevSuffix}.`);
   }
@@ -216,14 +230,24 @@ function evaluateSingleAlternate(
   elevatedRisk?: DetectedForm['riskLevel'];
 } {
   const alt = resolveActionUrl(altRaw, pageParsed);
-  const altClean = alt.isJavascript ? jsActionDisplay : alt.resolved.origin + alt.resolved.pathname;
-  const altDomain = extractRegistrableDomainFast(alt.resolved.hostname);
+  const altNonHttp =
+    !alt.isJavascript && alt.resolved.protocol !== 'http:' && alt.resolved.protocol !== 'https:';
+  const altClean = formatCleanActionUrl(
+    alt.resolved,
+    alt.isJavascript,
+    altNonHttp,
+    jsActionDisplay
+  );
+  const altDomain = altNonHttp
+    ? alt.resolved.protocol.replace(/:$/, '')
+    : extractRegistrableDomainFast(alt.resolved.hostname);
   const altInsecure =
     !alt.isJavascript &&
+    !altNonHttp &&
     alt.resolved.protocol === 'http:' &&
     !isLocalhostHostFast(alt.resolved.hostname);
   const altCrossDomain = Boolean(
-    !alt.isJavascript && altDomain && pageRegDomain && altDomain !== pageRegDomain
+    altNonHttp || (!alt.isJavascript && altDomain && pageRegDomain && altDomain !== pageRegDomain)
   );
   const altPayName = altCrossDomain ? identifyPaymentProcessor(alt.resolved.hostname) : undefined;
   const altTrustedPay = canTrustCrossDomainPaymentProcessor(
@@ -316,7 +340,10 @@ function evaluateAlternateDestinations(params: {
   };
 }
 
-function parsePageAndBaseUrl(pageUrl: string, baseUrl?: string): { pageParsed: URL; baseParsed: URL } {
+function parsePageAndBaseUrl(
+  pageUrl: string,
+  baseUrl?: string
+): { pageParsed: URL; baseParsed: URL } {
   let pageParsed: URL;
   try {
     pageParsed = new URL(pageUrl);
@@ -427,6 +454,7 @@ export function evaluateFormDestination(params: {
     sensitiveFields.includes('file_upload');
 
   const primaryRisk = evaluatePrimaryDestinationRisk({
+    method,
     isInsecureHttpSubmission: initialInsecureHttp,
     destinationMutated,
     previousActionUrl: sanitizedPreviousActionUrl,
@@ -526,36 +554,67 @@ function resolveExternalTargetDomain(form: DetectedForm, pageRegDomain: string):
 }
 
 /**
- * Aggregates detected forms and payment iframes into a FormAnalysisReport
- * with transparent, actionable security findings.
+ * Authoritatively re-evaluates a form received from an untrusted content script using
+ * the background's full PSL domain extractor so compromised content scripts cannot
+ * forge `isCrossDomain: false`, `isInsecureHttpSubmission: false`, or `riskLevel: 'safe'`.
  */
-export function buildFormAnalysisReport(params: {
-  urlInfo: NormalizedUrlInfo;
-  forms: DetectedForm[];
-  paymentIframeProviders?: string[];
-}): FormAnalysisReport {
-  const { urlInfo, forms, paymentIframeProviders = [] } = params;
-  const findings: SecurityFinding[] = [];
+function reevaluateUntrustedForm(
+  form: DetectedForm,
+  pageUrl: string,
+  extractDomain: (hostname: string) => string
+): DetectedForm {
+  const reevaluated = evaluateFormDestination({
+    formId: form.formId,
+    pageUrl,
+    rawAction: form.actionUrl,
+    method: form.method,
+    enctype: form.enctype,
+    sensitiveFields: form.sensitiveFields,
+    destinationMutated: form.destinationMutated,
+    previousActionUrl: form.previousActionUrl,
+    alternateRawActions: form.alternateDestinations ?? [],
+  });
 
-  const hasField = (field: SensitiveFieldType): boolean =>
-    forms.some((f) => f.sensitiveFields.includes(field));
+  // Upgrade cross-domain check with authoritative full PSL (`tldts`) when provided
+  try {
+    const pageDomain = extractDomain(new URL(pageUrl).hostname);
+    if (
+      !reevaluated.isJavascriptAction &&
+      (reevaluated.actionUrl.startsWith('http://') || reevaluated.actionUrl.startsWith('https://'))
+    ) {
+      const actionHost = new URL(reevaluated.actionUrl).hostname;
+      const actionDomain = extractDomain(actionHost);
+      if (actionDomain && pageDomain && actionDomain !== pageDomain && !reevaluated.isCrossDomain) {
+        const payName = identifyPaymentProcessor(actionHost);
+        const trustedPay = canTrustCrossDomainPaymentProcessor(
+          payName,
+          reevaluated.isInsecureHttpSubmission,
+          reevaluated.sensitiveFields
+        );
+        reevaluated.isCrossDomain = true;
+        reevaluated.actionDomain = actionDomain;
+        reevaluated.isRecognizedPaymentProcessor = trustedPay;
+        reevaluated.paymentProcessorName = trustedPay ? payName : undefined;
+        if (!trustedPay && reevaluated.sensitiveFields.length > 0) {
+          reevaluated.riskLevel = elevateRisk(reevaluated.riskLevel, 'high');
+        }
+      }
+    }
+  } catch {
+    // Keep base re-evaluation if URL parsing fails
+  }
 
-  const hasPasswordField = hasField('password');
-  const hasPaymentField = hasField('payment_card');
-  const hasPaymentIframe = paymentIframeProviders.length > 0;
-  const hasEmailField = hasField('email');
-  const hasPhoneField = hasField('phone');
-  const hasAddressField = hasField('address');
-  const hasPersonalIdField = hasField('personal_id');
-  const hasFileUploadField = hasField('file_upload');
+  return reevaluated;
+}
 
-  const sensitiveForms = forms.filter((f) => f.sensitiveFields.length > 0);
-  const crossDomainForms = forms.filter((f) => f.isCrossDomain);
-  const insecureForms = forms.filter((f) => f.isInsecureHttpSubmission);
-  const mutatedForms = forms.filter((f) => f.destinationMutated);
-  const multipleDestForms = forms.filter((f) => f.hasMultipleSubmitDestinations);
-
-  // 1. Insecure HTTP password or payment form (CRITICAL confirmed security defect!)
+function addInsecureSubmissionFindings(
+  findings: SecurityFinding[],
+  forms: DetectedForm[],
+  urlInfo: NormalizedUrlInfo,
+  hasPasswordField: boolean,
+  hasPaymentField: boolean,
+  insecureForms: DetectedForm[]
+): void {
   const insecureCriticalForm = forms.find(
     (f) =>
       f.isInsecureHttpSubmission &&
@@ -605,30 +664,36 @@ export function buildFormAnalysisReport(params: {
       source: 'Local Form Destination Inspector',
     });
   }
+}
 
-  // 2. Dynamic form destination mutation (e.g., potential form hijacking / skimming)
-  const firstMutated = mutatedForms[0];
-  if (firstMutated) {
-    const mutatedSensitive = mutatedForms.some((f) => f.sensitiveFields.length > 0);
-    const origSuffix = firstMutated.previousActionUrl
-      ? ` (originally "${firstMutated.previousActionUrl}")`
-      : '';
+function addCrossDomainAndGetFindings(
+  findings: SecurityFinding[],
+  forms: DetectedForm[],
+  urlInfo: NormalizedUrlInfo
+): void {
+  const sensitiveGetForm = forms.find(
+    (f) =>
+      f.method === 'GET' &&
+      (f.sensitiveFields.includes('password') ||
+        f.sensitiveFields.includes('payment_card') ||
+        f.sensitiveFields.includes('personal_id'))
+  );
+  if (sensitiveGetForm) {
     findings.push({
-      id: 'form-destination-mutated',
+      id: 'form-sensitive-get-method',
       category: 'formDataSharing',
-      severity: mutatedSensitive ? 'critical' : 'high',
+      severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'Form submission destination changed after page load',
-      description: `A script dynamically altered a form's destination to "${firstMutated.actionUrl}"${origSuffix}.`,
+      title: 'Sensitive form uses HTTP GET instead of POST',
+      description: `A form containing ${sensitiveGetForm.sensitiveFields.join(', ')} is configured with method="GET", which places entered values into the URL query string.`,
       whyItMatters:
-        'Malicious skimmers (such as Magecart attacks) sometimes hijack checkout or login forms by rewriting their submission URL after load.',
-      recommendation: 'Verify the destination domain carefully before submitting any information.',
-      source: 'Local Form Mutation Monitor',
+        'GET parameters are stored in browser history, server access logs, and Referer headers, exposing passwords or payment details.',
+      recommendation: 'Do not submit passwords or payment details through a GET form.',
+      source: 'Local Form Destination Inspector',
     });
   }
 
-  // 3. Unexpected cross-domain submission of sensitive fields
-  const unexpectedCrossDomainSensitive = forms.find(
+  const sample = forms.find(
     (f) =>
       f.isCrossDomain &&
       !f.isRecognizedPaymentProcessor &&
@@ -637,7 +702,6 @@ export function buildFormAnalysisReport(params: {
         f.sensitiveFields.includes('personal_id') ||
         f.sensitiveFields.includes('file_upload'))
   );
-  const sample = unexpectedCrossDomainSensitive;
   if (sample) {
     const externalDomain = resolveExternalTargetDomain(sample, urlInfo.registrableDomain);
     findings.push({
@@ -654,6 +718,96 @@ export function buildFormAnalysisReport(params: {
       source: 'Local Form Destination Inspector',
     });
   }
+}
+
+function addFormMutationFinding(findings: SecurityFinding[], mutatedForms: DetectedForm[]): void {
+  const riskyMutated = mutatedForms.find(
+    (f) => f.isCrossDomain || f.isInsecureHttpSubmission || f.isJavascriptAction
+  );
+  const firstMutated = riskyMutated ?? mutatedForms[0];
+  if (!firstMutated) return;
+
+  const isRisky = Boolean(riskyMutated);
+  const mutatedSensitive = mutatedForms.some((f) => f.sensitiveFields.length > 0);
+  const origSuffix = firstMutated.previousActionUrl
+    ? ` (originally "${firstMutated.previousActionUrl}")`
+    : '';
+  let mutationSeverity: SecurityFinding['severity'] = 'low';
+  if (isRisky) {
+    mutationSeverity = mutatedSensitive ? 'critical' : 'high';
+  }
+  findings.push({
+    id: 'form-destination-mutated',
+    category: 'formDataSharing',
+    severity: mutationSeverity,
+    evidenceType: isRisky ? 'heuristic_warning' : 'informational',
+    title: isRisky
+      ? 'Form submission destination changed after page load'
+      : 'Same-origin form action updated dynamically after page load',
+    description: `A script dynamically altered a form's destination to "${firstMutated.actionUrl}"${origSuffix}.`,
+    whyItMatters: isRisky
+      ? 'Malicious skimmers (such as Magecart attacks) sometimes hijack checkout or login forms by rewriting their submission URL after load.'
+      : 'Modern web apps often populate same-origin form actions during hydration, though unexpected mutations warrant review.',
+    recommendation: 'Verify the destination domain carefully before submitting any information.',
+    source: 'Local Form Mutation Monitor',
+  });
+}
+
+/**
+ * Aggregates detected forms and payment iframes into a FormAnalysisReport
+ * with transparent, actionable security findings.
+ */
+export function buildFormAnalysisReport(params: {
+  urlInfo: NormalizedUrlInfo;
+  forms: DetectedForm[];
+  paymentIframeProviders?: string[];
+  extractDomain?: (hostname: string) => string;
+}): FormAnalysisReport {
+  const {
+    urlInfo,
+    forms: rawForms,
+    paymentIframeProviders = [],
+    extractDomain = extractRegistrableDomainFast,
+  } = params;
+  const pageUrl = urlInfo.normalizedUrl || 'https://invalid.local/';
+  const forms = urlInfo.isWebUrl
+    ? rawForms.map((f) => reevaluateUntrustedForm(f, pageUrl, extractDomain))
+    : rawForms;
+  const findings: SecurityFinding[] = [];
+
+  const hasField = (field: SensitiveFieldType): boolean =>
+    forms.some((f) => f.sensitiveFields.includes(field));
+
+  const hasPasswordField = hasField('password');
+  const hasPaymentField = hasField('payment_card');
+  const hasPaymentIframe = paymentIframeProviders.length > 0;
+  const hasEmailField = hasField('email');
+  const hasPhoneField = hasField('phone');
+  const hasAddressField = hasField('address');
+  const hasPersonalIdField = hasField('personal_id');
+  const hasFileUploadField = hasField('file_upload');
+
+  const sensitiveForms = forms.filter((f) => f.sensitiveFields.length > 0);
+  const crossDomainForms = forms.filter((f) => f.isCrossDomain);
+  const insecureForms = forms.filter((f) => f.isInsecureHttpSubmission);
+  const mutatedForms = forms.filter((f) => f.destinationMutated);
+  const multipleDestForms = forms.filter((f) => f.hasMultipleSubmitDestinations);
+
+  // 1. Insecure HTTP password or payment form (CRITICAL confirmed security defect!)
+  addInsecureSubmissionFindings(
+    findings,
+    forms,
+    urlInfo,
+    hasPasswordField,
+    hasPaymentField,
+    insecureForms
+  );
+
+  // 2. Dynamic form destination mutation (e.g., potential form hijacking / skimming)
+  addFormMutationFinding(findings, mutatedForms);
+
+  // 2b & 3. Sensitive GET method and unexpected cross-domain submission of sensitive fields
+  addCrossDomainAndGetFindings(findings, forms, urlInfo);
 
   // 4. Multiple conflicting submit destinations (`formaction` overrides) on sensitive forms
   const sensitiveMultiDest = multipleDestForms.filter((f) => f.sensitiveFields.length > 0);

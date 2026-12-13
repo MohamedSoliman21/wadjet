@@ -170,6 +170,94 @@ function validateAllowlistedEndpoint(endpointUrl: string): URL {
   return parsed;
 }
 
+const MAX_REDIRECT_HOPS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function assertPublicHttpsRedirectTarget(rawTarget: string, baseUrl?: string): string {
+  let targetUrl: URL;
+  try {
+    targetUrl = baseUrl ? new URL(rawTarget, baseUrl) : new URL(rawTarget);
+  } catch {
+    throw new Error('Blocked external redirect with invalid target URL');
+  }
+  if (
+    targetUrl.protocol !== 'https:' ||
+    targetUrl.port !== '' ||
+    targetUrl.username !== '' ||
+    targetUrl.password !== '' ||
+    isPrivateOrLocalHost(targetUrl.hostname)
+  ) {
+    safeLogger.warn('api-guard', 'Blocked insecure or private external API redirect');
+    throw new Error('Blocked outbound redirect to non-HTTPS or private host');
+  }
+  return targetUrl.href;
+}
+
+async function followOpaqueRedirect(
+  currentUrl: string,
+  init: RequestInit,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch
+): Promise<Response> {
+  const followed = await fetchImpl(currentUrl, {
+    ...init,
+    signal,
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'follow',
+  });
+  if (followed.url) {
+    assertPublicHttpsRedirectTarget(followed.url);
+  }
+  return followed;
+}
+
+function resolveNextRedirectUrl(response: Response, currentUrl: string, hop: number): string {
+  if (hop >= MAX_REDIRECT_HOPS) {
+    throw new Error('Blocked external redirect: exceeded maximum redirect hops');
+  }
+  const location = response.headers.get('location');
+  if (!location) {
+    throw new Error('Blocked external redirect missing Location header');
+  }
+  return assertPublicHttpsRedirectTarget(location, currentUrl);
+}
+
+async function fetchWithValidatedHttpsRedirects(
+  endpointUrl: string,
+  init: RequestInit,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch
+): Promise<Response> {
+  let currentUrl = endpointUrl;
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    const response = await fetchImpl(currentUrl, {
+      ...init,
+      signal,
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'manual',
+    });
+
+    if (response.type === 'opaqueredirect' || response.status === 0) {
+      return followOpaqueRedirect(currentUrl, init, signal, fetchImpl);
+    }
+
+    if (REDIRECT_STATUSES.has(response.status)) {
+      currentUrl = resolveNextRedirectUrl(response, currentUrl, hop);
+      continue;
+    }
+
+    if (response.url) {
+      assertPublicHttpsRedirectTarget(response.url);
+    }
+
+    return response;
+  }
+
+  throw new Error('Blocked external redirect: exceeded maximum redirect hops');
+}
+
 export async function fetchAllowlistedApi(
   endpointUrl: string,
   init: RequestInit = {},
@@ -197,31 +285,8 @@ export async function fetchAllowlistedApi(
   const onCallerAbort = () => controller.abort();
   callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
 
-  const allowHttpsRedirect = Boolean(options.allowHttpsRedirect);
-  const MAX_REDIRECT_HOPS = 5;
-  const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-
-  const assertPublicHttpsRedirectTarget = (rawTarget: string, baseUrl?: string): string => {
-    let targetUrl: URL;
-    try {
-      targetUrl = baseUrl ? new URL(rawTarget, baseUrl) : new URL(rawTarget);
-    } catch {
-      throw new Error('Blocked external redirect with invalid target URL');
-    }
-    if (
-      targetUrl.protocol !== 'https:' ||
-      targetUrl.username !== '' ||
-      targetUrl.password !== '' ||
-      isPrivateOrLocalHost(targetUrl.hostname)
-    ) {
-      safeLogger.warn('api-guard', 'Blocked insecure or private external API redirect');
-      throw new Error('Blocked outbound redirect to non-HTTPS or private host');
-    }
-    return targetUrl.href;
-  };
-
   try {
-    if (!allowHttpsRedirect) {
+    if (!options.allowHttpsRedirect) {
       return await fetchImpl(endpointUrl, {
         ...init,
         signal: controller.signal,
@@ -231,37 +296,7 @@ export async function fetchAllowlistedApi(
       });
     }
 
-    let currentUrl = endpointUrl;
-    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-      const response = await fetchImpl(currentUrl, {
-        ...init,
-        signal: controller.signal,
-        credentials: 'omit',
-        cache: 'no-store',
-        redirect: 'manual',
-      });
-
-      if (REDIRECT_STATUSES.has(response.status)) {
-        if (hop >= MAX_REDIRECT_HOPS) {
-          throw new Error('Blocked external redirect: exceeded maximum redirect hops');
-        }
-        const location = response.headers.get('location');
-        if (!location) {
-          throw new Error('Blocked external redirect missing Location header');
-        }
-        currentUrl = assertPublicHttpsRedirectTarget(location, currentUrl);
-        continue;
-      }
-
-      // Defense-in-depth if a custom fetch implementation followed a redirect internally
-      if (response.url) {
-        assertPublicHttpsRedirectTarget(response.url);
-      }
-
-      return response;
-    }
-
-    throw new Error('Blocked external redirect: exceeded maximum redirect hops');
+    return await fetchWithValidatedHttpsRedirects(endpointUrl, init, controller.signal, fetchImpl);
   } finally {
     clearTimeout(timer);
     callerSignal?.removeEventListener('abort', onCallerAbort);

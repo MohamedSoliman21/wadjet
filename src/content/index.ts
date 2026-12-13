@@ -81,6 +81,10 @@ import type { ExtensionMessage } from '@/shared/message-validation';
       if (response?.ok && response.contentPrefs) {
         autoScanEnabled = Boolean(response.contentPrefs.autoScan);
         sensitiveFormWarningsEnabled = Boolean(response.contentPrefs.sensitiveFormWarnings);
+        if (!autoScanEnabled && scanTimer !== null) {
+          clearTimeout(scanTimer);
+          scanTimer = null;
+        }
       }
       if (autoScanEnabled && document.readyState !== 'loading') {
         recordInitialFormActions(document);
@@ -107,7 +111,7 @@ import type { ExtensionMessage } from '@/shared/message-validation';
     recordInitialFormActions(document);
   }
 
-  const RELEVANT_ATTRS = new Set(['action', 'formaction', 'method']);
+  const RELEVANT_ATTRS = new Set(['action', 'formaction', 'method', 'type', 'autocomplete']);
   const RELEVANT_TAGS = new Set(['INPUT', 'IFRAME', 'SCRIPT', 'BUTTON', 'BASE']);
 
   function inspectAddedElement(el: Element): boolean {
@@ -178,15 +182,29 @@ import type { ExtensionMessage } from '@/shared/message-validation';
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['action', 'formaction', 'method', 'href'],
+        attributeFilter: ['action', 'formaction', 'method', 'href', 'type', 'autocomplete'],
       });
+      return true;
     }
+    return false;
   };
-  startObserver();
+  if (!startObserver()) {
+    document.addEventListener(
+      'DOMContentLoaded',
+      () => {
+        startObserver();
+      },
+      { once: true }
+    );
+  }
 
-  // Handle Single-Page Application (SPA) URL transitions cleanly
+  // Handle Single-Page Application (SPA) URL transitions cleanly (ignoring pure #hash anchor jumps)
+  const stripHash = (u: string): string => {
+    const idx = u.indexOf('#');
+    return idx >= 0 ? u.slice(0, idx) : u;
+  };
   const checkSpaUrlChange = () => {
-    if (window.location.href !== lastUrl) {
+    if (stripHash(window.location.href) !== stripHash(lastUrl)) {
       lastUrl = window.location.href;
       recordInitialFormActions(document);
       scheduleSnapshot(true, 500);

@@ -292,6 +292,50 @@ function normalizeScoringConfig(raw?: ScoringConfig): ScoringConfig {
   };
 }
 
+function applyNonCriticalScoreCaps(
+  overallScore: number,
+  findings: SecurityFinding[],
+  urlInfo: RiskScoringInput['urlInfo'],
+  scanCoverage: ScanCoverage,
+  config: ScoringConfig
+): number {
+  let capped = overallScore;
+
+  const hasHighPhishingRisk = findings.some(
+    (f) =>
+      !f.isPositive &&
+      f.evidenceType !== 'informational' &&
+      f.category === 'phishingMalware' &&
+      (f.severity === 'high' || f.severity === 'critical')
+  );
+  if (hasHighPhishingRisk) {
+    capped = Math.min(capped, Math.max(0, config.thresholds.lowRiskMin - 15));
+  }
+
+  // Prevent high-severity findings in ANY category (e.g., cross-domain password/card exfiltration,
+  // active mixed content, session replay on login, newly registered domain) from being diluted
+  // into a green "Low Risk" verdict by harmless categories.
+  const highFindings = findings.filter(
+    (f) => !f.isPositive && f.evidenceType !== 'informational' && f.severity === 'high'
+  );
+  if (highFindings.length >= 2) {
+    capped = Math.min(capped, Math.max(0, config.thresholds.mediumRiskMin - 1));
+  } else if (highFindings.length === 1) {
+    capped = Math.min(capped, Math.max(0, config.thresholds.lowRiskMin - 10));
+  }
+
+  if (!urlInfo.isHttps && !urlInfo.isLocalhost) {
+    capped = Math.min(capped, Math.max(0, config.thresholds.lowRiskMin - 4));
+  }
+
+  // Missing or failed checks must never produce a "Low Risk" verdict
+  if (scanCoverage.status === 'incomplete') {
+    capped = Math.min(capped, Math.max(0, config.thresholds.lowRiskMin - 1));
+  }
+
+  return clampScore(capped);
+}
+
 function applyScoreOverrides(
   initialScore: number | null,
   findings: SecurityFinding[],
@@ -333,28 +377,8 @@ function applyScoreOverrides(
     overallScore = Math.min(overallScore, heuristicCap);
   }
 
-  const hasHighPhishingRisk = findings.some(
-    (f) =>
-      !f.isPositive &&
-      f.evidenceType !== 'informational' &&
-      f.category === 'phishingMalware' &&
-      (f.severity === 'high' || f.severity === 'critical')
-  );
-  if (hasHighPhishingRisk && overallScore !== null) {
-    overallScore = Math.min(overallScore, Math.max(0, config.thresholds.lowRiskMin - 15));
-  }
-
-  if (!urlInfo.isHttps && !urlInfo.isLocalhost && overallScore !== null) {
-    overallScore = Math.min(overallScore, Math.max(0, config.thresholds.lowRiskMin - 4));
-  }
-
-  // Missing or failed checks must never produce a "Low Risk" verdict
-  if (scanCoverage.status === 'incomplete' && overallScore !== null) {
-    overallScore = Math.min(overallScore, Math.max(0, config.thresholds.lowRiskMin - 1));
-  }
-
   if (overallScore !== null) {
-    overallScore = clampScore(overallScore);
+    overallScore = applyNonCriticalScoreCaps(overallScore, findings, urlInfo, scanCoverage, config);
   }
 
   return { overallScore, confirmedThreatOverride, overrideReason };

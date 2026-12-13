@@ -29,19 +29,28 @@ const OPEN_REDIRECT_PARAM_NAMES = new Set<string>([
 
 function extractExternalTargetFromParam(rawVal: string): string | null {
   let candidate = rawVal.trim();
-  // Decode one additional layer for double-encoded redirect values
-  if (/%2f/i.test(candidate) || /%3a/i.test(candidate)) {
+  // Decode up to 3 layers for multi-encoded redirect values
+  for (let i = 0; i < 3; i++) {
+    if (!/%2f/i.test(candidate) && !/%3a/i.test(candidate) && !/%5c/i.test(candidate)) break;
     try {
-      candidate = decodeURIComponent(candidate).trim();
+      const decoded = decodeURIComponent(candidate).trim();
+      if (decoded === candidate) break;
+      candidate = decoded;
     } catch {
-      // keep original
+      break;
     }
   }
+  // Normalize browser backslash-based protocol-relative tricks (e.g. /\evil.test or \\evil.test)
+  const normalizedSlashes = candidate.replace(/^[/\\]{2}/, '//');
   if (/^https?:\/\//i.test(candidate)) {
     return candidate;
   }
-  if (candidate.startsWith('//') && candidate.length > 2 && !candidate.startsWith('///')) {
-    return `https:${candidate}`;
+  if (
+    normalizedSlashes.startsWith('//') &&
+    normalizedSlashes.length > 2 &&
+    !normalizedSlashes.startsWith('///')
+  ) {
+    return `https:${normalizedSlashes}`;
   }
   return null;
 }
@@ -49,8 +58,13 @@ function extractExternalTargetFromParam(rawVal: string): string | null {
 export function detectOpenRedirectParam(rawUrl: string, currentRegistrableDomain: string): boolean {
   try {
     const parsed = new URL(rawUrl);
+    const isStandardOAuthFlow =
+      parsed.searchParams.has('client_id') &&
+      (parsed.searchParams.has('response_type') || parsed.searchParams.has('scope'));
     for (const [key, value] of parsed.searchParams.entries()) {
-      if (!OPEN_REDIRECT_PARAM_NAMES.has(key.toLowerCase())) continue;
+      const lowerKey = key.toLowerCase();
+      if (!OPEN_REDIRECT_PARAM_NAMES.has(lowerKey)) continue;
+      if (lowerKey === 'redirect_uri' && isStandardOAuthFlow) continue;
       const targetStr = extractExternalTargetFromParam(value);
       if (!targetStr) continue;
       try {

@@ -13,7 +13,11 @@ import { buildFormAnalysisReport } from '@/security/form-evaluator';
 import { analyzeMalwareIndicators } from '@/security/malware-detector';
 import { analyzePhishingRisk } from '@/security/phishing-detector';
 import { analyzeRedirects } from '@/security/redirect-analyzer';
-import { analyzeUrl, isPrivateOrLocalHost } from '@/security/url-analyzer';
+import {
+  analyzeUrl,
+  extractRegistrableDomain,
+  isPrivateOrLocalHost,
+} from '@/security/url-analyzer';
 import type {
   ContentPageSnapshot,
   RedirectHop,
@@ -143,6 +147,7 @@ export async function runSiteScan(params: RunSiteScanParams): Promise<SiteScanRe
     urlInfo,
     forms: snapshot?.forms ?? [],
     paymentIframeProviders: snapshot?.paymentIframeProviders ?? [],
+    extractDomain: extractRegistrableDomain,
   });
 
   const domainReputation = evaluateDomainReputation({

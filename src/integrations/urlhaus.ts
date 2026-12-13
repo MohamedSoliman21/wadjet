@@ -240,7 +240,7 @@ export async function checkUrlhaus(params: {
 
     const blacklistListed = parsed.blacklists
       ? Object.values(parsed.blacklists).some(
-          (v) => v.toLowerCase().includes('listed') && !v.toLowerCase().includes('not listed')
+          (v) => /\blisted\b/i.test(v) && !/\bnot\s+listed\b/i.test(v)
         )
       : false;
 

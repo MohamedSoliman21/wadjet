@@ -101,12 +101,14 @@ function isSinglePolicyWeakForScripts(policy: string): { weak: boolean; reason?:
   const tokens = effectiveScript.split(/\s+/).filter(Boolean);
   const hasUnsafeEval = tokens.includes("'unsafe-eval'");
   const hasUnsafeInline = tokens.includes("'unsafe-inline'");
-  const hasWildcard =
-    tokens.includes('*') ||
-    tokens.includes('http:') ||
-    tokens.includes('https:') ||
-    tokens.includes('data:') ||
-    tokens.includes('blob:');
+  const hasStrictDynamic = tokens.includes("'strict-dynamic'");
+  const hasWildcard = hasStrictDynamic
+    ? tokens.includes('data:') || tokens.includes('blob:')
+    : tokens.includes('*') ||
+      tokens.includes('http:') ||
+      tokens.includes('https:') ||
+      tokens.includes('data:') ||
+      tokens.includes('blob:');
   const hasStrictDynamicOrNonce = tokens.some(
     (t) =>
       t === "'strict-dynamic'" ||
@@ -170,7 +172,7 @@ function evaluateHstsHeader(hsts: string | undefined): SecurityHeaderCheck {
       explanation: 'Without HSTS, initial visits over HTTP may be vulnerable to downgrade attacks.',
     };
   }
-  const maxAgeMatch = /max-age\s*=\s*(\d+)/i.exec(hsts);
+  const maxAgeMatch = /max-age\s*=\s*"?(\d+)"?/i.exec(hsts);
   const maxAge = maxAgeMatch ? Number(maxAgeMatch[1]) : 0;
   const isStrong = Number.isFinite(maxAge) && maxAge >= 15552000;
   return {
@@ -227,9 +229,7 @@ function evaluateClickjackingHeader(
     const tokens = val.toLowerCase().split(/\s+/).filter(Boolean);
     return (
       tokens.length > 0 &&
-      !tokens.includes('*') &&
-      !tokens.includes('http:') &&
-      !tokens.includes('https:')
+      !tokens.some((t) => t === '*' || t === 'http:' || t === 'https:' || t.includes('*'))
     );
   });
   const hasStrongFrameAncestors = Boolean(strongFramePolicy);

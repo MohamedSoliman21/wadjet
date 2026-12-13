@@ -27,7 +27,9 @@ export function parseSafeBrowsingResponse(raw: unknown): SafeBrowsingMatch[] | n
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   if (obj.matches === undefined) {
-    return [];
+    // Google Safe Browsing returns an empty JSON object `{}` when no threats match.
+    // Reject unexpected shapes such as `{ error: ... }` so errors are never treated as clean.
+    return Object.keys(obj).length === 0 ? [] : null;
   }
   if (!Array.isArray(obj.matches)) return null;
 

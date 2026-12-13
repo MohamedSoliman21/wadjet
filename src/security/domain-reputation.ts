@@ -58,6 +58,21 @@ function addLocalUrlReputationFindings(
     });
   }
 
+  if (urlInfo.port && urlInfo.port !== '80' && urlInfo.port !== '443' && !urlInfo.isLocalhost) {
+    findings.push({
+      id: 'rep-unusual-port',
+      category: 'domainReputation',
+      severity: 'low',
+      evidenceType: 'heuristic_warning',
+      title: `Non-standard network port (:${urlInfo.port})`,
+      description: `This website is served on port ${urlInfo.port} instead of standard web ports (80/443).`,
+      whyItMatters:
+        'Public consumer websites rarely operate on non-standard ports; phishing kits and temporary C2 panels frequently do.',
+      recommendation: 'Verify the website identity before entering credentials or personal data.',
+      source: 'Local URL Analyzer',
+    });
+  }
+
   if (urlInfo.suspiciousPatterns.some((p) => p.includes('double file extension'))) {
     findings.push({
       id: 'rep-double-extension',

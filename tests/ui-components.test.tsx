@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PopupApp } from '@/popup/PopupApp';
 import { ErrorBoundary } from '@/shared/ErrorBoundary';
 import { FindingCard } from '@/ui/components/FindingCard';
 import { RiskScoreRing } from '@/ui/components/RiskScoreRing';
@@ -122,5 +123,15 @@ describe('Shared UI Components', () => {
     expect(container.textContent).toContain('Wadjet Interface Error');
     expect(container.textContent).toContain('Reload View');
     consoleSpy.mockRestore();
+  });
+
+  it('renders Scan Data Unavailable fallback in PopupApp when runtime returns null report', async () => {
+    await act(async () => {
+      root.render(<PopupApp />);
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('Scan Data Unavailable');
+    expect(container.textContent).toContain('Rescan Page');
   });
 });

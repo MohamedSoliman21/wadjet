@@ -441,6 +441,11 @@ async function buildExtension() {
   const publicDir = resolve(root, 'public');
   if (existsSync(publicDir)) {
     cpSync(publicDir, primaryDir, { recursive: true, force: true });
+    // Remove unreferenced source icon files so release packages contain only manifest assets
+    for (const unusedIcon of ['icons/icon.png', 'icons/icon.svg']) {
+      const p = resolve(primaryDir, unusedIcon);
+      if (existsSync(p)) rmSync(p, { force: true });
+    }
   }
 
   const baseManifest = JSON.parse(readFileSync(resolve(publicDir, 'manifest.json'), 'utf-8'));

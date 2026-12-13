@@ -1,6 +1,7 @@
 export interface ProtectedBrand {
   name: string;
   keyword: string;
+  aliases?: string[];
   officialDomains: string[];
 }
 
@@ -34,6 +35,7 @@ export const PROTECTED_BRANDS: readonly ProtectedBrand[] = [
   {
     name: 'Google',
     keyword: 'google',
+    aliases: ['gmail'],
     officialDomains: [
       'google.com',
       'googleapis.com',
@@ -57,11 +59,13 @@ export const PROTECTED_BRANDS: readonly ProtectedBrand[] = [
   {
     name: 'Apple',
     keyword: 'apple',
+    aliases: ['icloud'],
     officialDomains: ['apple.com', 'icloud.com', 'me.com', 'apple.co.uk'],
   },
   {
     name: 'Microsoft',
     keyword: 'microsoft',
+    aliases: ['outlook', 'office365', 'onedrive'],
     officialDomains: [
       'microsoft.com',
       'live.com',
@@ -95,6 +99,7 @@ export const PROTECTED_BRANDS: readonly ProtectedBrand[] = [
   {
     name: 'Meta / Facebook',
     keyword: 'facebook',
+    aliases: ['whatsapp'],
     officialDomains: ['facebook.com', 'fb.com', 'meta.com', 'instagram.com', 'whatsapp.com'],
   },
   { name: 'Instagram', keyword: 'instagram', officialDomains: ['instagram.com'] },
@@ -124,6 +129,7 @@ export const PROTECTED_BRANDS: readonly ProtectedBrand[] = [
   {
     name: 'Steam',
     keyword: 'steampowered',
+    aliases: ['steam', 'steamcommunity'],
     officialDomains: ['steampowered.com', 'steamcommunity.com'],
   },
 ];
