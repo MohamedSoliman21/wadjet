@@ -4,6 +4,20 @@ All notable changes to **Wadjet** are documented in this file.
 
 ---
 
+## [1.1.0] — 2026-12-16
+
+### Localization & Internationalization
+
+- Added full multi-language i18n support across extension UI pages, content scripts, and Chrome `_locales` (`en`, `ar`, `de`, `es`, `fr`, `hi`, `ja`, `ko`, `zh`), including RTL layout support for Arabic.
+- Added `LanguageDropdown` component and `I18nContext` for runtime language switching.
+- Added unit tests for i18n locale coverage and translation helpers (`tests/i18n.test.ts`).
+
+### Onboarding
+
+- Added an interactive onboarding flow (`onboarding.html`, `src/onboarding/`) to guide new users through initial setup and protection preferences.
+
+---
+
 ## [1.0.0] — 2026-12-04
 
 ### Security Hardening & Architecture
