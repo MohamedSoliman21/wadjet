@@ -16,6 +16,10 @@ All notable changes to **Wadjet** are documented in this file.
 
 - Added an interactive onboarding flow (`onboarding.html`, `src/onboarding/`) to guide new users through initial setup and protection preferences.
 
+### Threat Intelligence & Scoring
+
+- Filtered out offline URLhaus entries (`url_status !== 'online'`) in `src/integrations/urlhaus.ts` and required a domain blacklist match before treating host-level URLhaus hits as `confirmed_threat` in `src/security/malware-detector.ts`, preventing false-positive high-risk scores on major platforms like `google.com` and `github.com`.
+
 ---
 
 ## [1.0.0] — 2026-12-04

@@ -33,6 +33,7 @@ function extractUrlhausTagsAndCount(urls: unknown[]): {
   for (const item of urls.slice(0, 50)) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
+    if (typeof rec.url_status === 'string' && rec.url_status !== 'online') continue;
     activeOrRecentCount += 1;
     if (!Array.isArray(rec.tags)) continue;
     for (const tag of rec.tags.slice(0, 10)) {
@@ -89,9 +90,14 @@ export function parseUrlhausResponse(raw: unknown): ParsedUrlhausData | null {
       ? obj.url_count
       : activeOrRecentCount;
 
+  const threatCount =
+    urls.length > 0 && activeOrRecentCount === 0
+      ? 0
+      : Math.max(declaredCount, activeOrRecentCount);
+
   return {
     queryStatus,
-    threatCount: Math.max(declaredCount, activeOrRecentCount),
+    threatCount,
     tags,
     blacklists,
   };
