@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "Wadjet — 隐私优先的网站安全保护",
+    "description": "Extension full name"
+  },
+  "extShortName": {
+    "message": "Wadjet",
+    "description": "Extension short name"
+  },
+  "extDescription": {
+    "message": "在威胁发现您之前先发现威胁。在本地分析网站安全、跟踪器和敏感表单，绝不收集您的数据。",
+    "description": "Extension description"
+  },
+  "actionTitle": {
+    "message": "Wadjet — 网站安全与隐私",
+    "description": "Toolbar action tooltip"
+  }
+}

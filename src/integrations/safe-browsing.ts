@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import {
   fetchAllowlistedApi,
   getCachedThreatIntel,
@@ -51,11 +52,11 @@ function buildSafeBrowsingHttpError(statusCode: number): SafeBrowsingResult {
   const status = statusCode === 429 ? 'rate_limited' : 'error';
   let detail: string;
   if (statusCode === 400 || statusCode === 403) {
-    detail = 'Google Safe Browsing rejected the API key or request configuration.';
+    detail = t('intelDetail.sbKeyRejected');
   } else if (statusCode === 429) {
-    detail = 'Google Safe Browsing rate limit reached.';
+    detail = t('intelDetail.sbRateLimit');
   } else {
-    detail = `Google Safe Browsing returned HTTP ${statusCode}.`;
+    detail = t('intelDetail.sbHttpError', { status: statusCode });
   }
   return {
     status,
@@ -74,7 +75,7 @@ function handleSafeBrowsingError(error: unknown): SafeBrowsingResult {
       checkedAt: Date.now(),
       threatTypes: [],
       platformTypes: [],
-      detail: 'Local safety rate limit reached for Google Safe Browsing requests.',
+      detail: t('intelDetail.sbLocalRateLimit'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -85,7 +86,7 @@ function handleSafeBrowsingError(error: unknown): SafeBrowsingResult {
       checkedAt: Date.now(),
       threatTypes: [],
       platformTypes: [],
-      detail: 'Received an unexpected non-JSON response from Google Safe Browsing.',
+      detail: t('intelDetail.sbNonJson'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -96,9 +97,7 @@ function handleSafeBrowsingError(error: unknown): SafeBrowsingResult {
     checkedAt: Date.now(),
     threatTypes: [],
     platformTypes: [],
-    detail: isAbort
-      ? 'Google Safe Browsing request timed out.'
-      : 'Google Safe Browsing service is currently unreachable.',
+    detail: isAbort ? t('intelDetail.sbTimeout') : t('intelDetail.sbUnreachable'),
     dataSentDisclosure: DISCLOSURE,
   };
 }
@@ -121,7 +120,7 @@ export async function checkSafeBrowsing(params: {
       status: 'disabled',
       threatTypes: [],
       platformTypes: [],
-      detail: 'Google Safe Browsing lookup is disabled in Settings.',
+      detail: t('intelDetail.sbDisabled'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -132,8 +131,7 @@ export async function checkSafeBrowsing(params: {
       status: 'not_configured',
       threatTypes: [],
       platformTypes: [],
-      detail:
-        'No Google Safe Browsing API key configured. Add your own key in Settings to activate this check.',
+      detail: t('intelDetail.sbNotConfigured'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -146,7 +144,7 @@ export async function checkSafeBrowsing(params: {
       status: 'unavailable',
       threatTypes: [],
       platformTypes: [],
-      detail: 'Only valid public HTTP/HTTPS URLs are eligible for Safe Browsing lookups.',
+      detail: t('intelDetail.sbPublicOnly'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -158,8 +156,7 @@ export async function checkSafeBrowsing(params: {
       status: 'unavailable',
       threatTypes: [],
       platformTypes: [],
-      detail:
-        'Local and private-network URLs are never sent to external threat intelligence services.',
+      detail: t('intelDetail.sbPrivateBlocked'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -212,7 +209,7 @@ export async function checkSafeBrowsing(params: {
         checkedAt: Date.now(),
         threatTypes: [],
         platformTypes: [],
-        detail: 'Received an unexpected response format from Google Safe Browsing.',
+        detail: t('intelDetail.sbInvalidFormat'),
         dataSentDisclosure: DISCLOSURE,
       };
     }
@@ -224,7 +221,7 @@ export async function checkSafeBrowsing(params: {
             checkedAt: Date.now(),
             threatTypes: Array.from(new Set(matches.map((m) => m.threatType))),
             platformTypes: Array.from(new Set(matches.map((m) => m.platformType))),
-            detail: `Matched ${matches.length} active threat entry(s).`,
+            detail: t('intelDetail.sbMatched', { count: matches.length }),
             dataSentDisclosure: DISCLOSURE,
           }
         : {
@@ -232,7 +229,7 @@ export async function checkSafeBrowsing(params: {
             checkedAt: Date.now(),
             threatTypes: [],
             platformTypes: [],
-            detail: 'No active matches returned by Google Safe Browsing.',
+            detail: t('intelDetail.sbClean'),
             dataSentDisclosure: DISCLOSURE,
           };
 

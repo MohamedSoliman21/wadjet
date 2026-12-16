@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { RECOGNIZED_PAYMENT_PROCESSORS } from '@/shared/constants';
 import { matchTrackerSignature } from '@/privacy/tracker-detector';
 import { extractRegistrableDomain } from '@/security/url-analyzer';
@@ -106,8 +107,7 @@ function classifySingleResource(
     return {
       serviceName: fontName,
       category: 'font_provider',
-      explanation:
-        'Webfont delivery service loading typography assets. Generally functional, though the provider observes request IP and referrer.',
+      explanation: t('signals.thirdPartyFont'),
     };
   }
 
@@ -116,8 +116,7 @@ function classifySingleResource(
     return {
       serviceName: authName,
       category: 'auth_service',
-      explanation:
-        'Identity and Single Sign-On (SSO) authentication provider used for account sign-in.',
+      explanation: t('signals.thirdPartyAuth'),
     };
   }
 
@@ -126,8 +125,7 @@ function classifySingleResource(
     return {
       serviceName: paymentName,
       category: 'payment_processor',
-      explanation:
-        'Recognized payment processor infrastructure commonly used to isolate card handling from merchant servers.',
+      explanation: t('signals.thirdPartyPayment'),
     };
   }
 
@@ -136,8 +134,7 @@ function classifySingleResource(
     return {
       serviceName: embedName,
       category: 'functional_embed',
-      explanation:
-        'Embedded third-party widget (such as video, maps, support chat, or anti-bot verification).',
+      explanation: t('signals.thirdPartyEmbed'),
     };
   }
 
@@ -146,16 +143,14 @@ function classifySingleResource(
     return {
       serviceName: cdnName,
       category: 'cdn_infrastructure',
-      explanation:
-        'Content delivery network or static asset provider serving scripts, libraries, or media reliably.',
+      explanation: t('signals.thirdPartyCdn'),
     };
   }
 
   return {
     serviceName: regDomain,
     category: 'unclassified',
-    explanation:
-      'External domain receiving resource requests from this page. Third-party services are common for hosting assets, APIs, or media and are not inherently malicious.',
+    explanation: t('signals.thirdPartyUnclassified'),
   };
 }
 

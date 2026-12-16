@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import type { PrivacyPolicyInfo, PrivacyPolicyLink } from '@/shared/types';
 
 /**
@@ -22,15 +23,18 @@ export function analyzePrivacyPolicy(links: PrivacyPolicyLink[]): PrivacyPolicyI
   let summary: string;
   if (primary) {
     if (!primary.isHttps) {
-      summary = 'A privacy policy link was detected, but it points to an unencrypted HTTP URL.';
+      summary = t('privacy.policySummaryHttp');
     } else if (!primary.isSameSite) {
-      summary = `A privacy policy link was detected (hosted externally over HTTPS).${hasOptOutLink ? ' Privacy opt-out choices were also found.' : ''}`;
+      summary = hasOptOutLink
+        ? t('privacy.policySummaryExternalOptOut')
+        : t('privacy.policySummaryExternal');
     } else {
-      summary = `A privacy policy link is available on this website over HTTPS.${hasOptOutLink ? ' Privacy opt-out / "Do Not Sell" links were also detected.' : ''}`;
+      summary = hasOptOutLink
+        ? t('privacy.policySummarySameSiteOptOut')
+        : t('privacy.policySummarySameSite');
     }
   } else {
-    summary =
-      'No obvious privacy policy link was detected on this page. Websites collecting personal data should provide an accessible privacy notice.';
+    summary = t('privacy.policySummaryMissing');
   }
 
   return {

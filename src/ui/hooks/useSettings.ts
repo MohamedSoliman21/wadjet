@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { t } from '@/i18n';
 import { DEFAULT_USER_SETTINGS } from '@/shared/constants';
 import {
   fetchUserSettings,
@@ -21,7 +22,7 @@ export function useSettings() {
         if (active && loaded) setSettings(loaded);
       })
       .catch(() => {
-        if (active) setStatusMessage('Unable to load settings; showing safe defaults.');
+        if (active) setStatusMessage(t('settings.loadError'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -38,13 +39,13 @@ export function useSettings() {
       const updated = await persistUserSettings(partial);
       if (updated) {
         setSettings(updated);
-        setStatusMessage('Preferences saved locally.');
+        setStatusMessage(t('settings.saved'));
         return true;
       }
-      setStatusMessage('Unable to save preference changes. Please try again.');
+      setStatusMessage(t('settings.saveError'));
       return false;
     } catch {
-      setStatusMessage('Unable to save preference changes. Please try again.');
+      setStatusMessage(t('settings.saveError'));
       return false;
     } finally {
       setSaving(false);
@@ -58,13 +59,13 @@ export function useSettings() {
       const defaults = await resetAllUserSettings();
       if (defaults) {
         setSettings(defaults);
-        setStatusMessage('Settings restored to privacy-first defaults.');
+        setStatusMessage(t('settings.resetSuccess'));
         return true;
       }
-      setStatusMessage('Unable to reset settings. Please try again.');
+      setStatusMessage(t('settings.resetError'));
       return false;
     } catch {
-      setStatusMessage('Unable to reset settings. Please try again.');
+      setStatusMessage(t('settings.resetError'));
       return false;
     } finally {
       setSaving(false);
@@ -82,15 +83,13 @@ export function useSettings() {
           cleared.clearedThreatIntelEntries +
           cleared.clearedSessionBypasses +
           cleared.clearedPendingWarnings;
-        setStatusMessage(
-          `Temporary in-memory data cleared (${total} volatile items purged across scan reports, headers, redirects, warnings, and threat cache).`
-        );
+        setStatusMessage(t('settings.clearSuccess', { total }));
       } else {
-        setStatusMessage('Unable to clear temporary data right now.');
+        setStatusMessage(t('settings.clearError'));
       }
       return cleared;
     } catch {
-      setStatusMessage('Unable to clear temporary data right now.');
+      setStatusMessage(t('settings.clearError'));
       return null;
     }
   }, []);

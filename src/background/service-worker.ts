@@ -1,3 +1,4 @@
+import { syncLocaleFromSetting } from '@/i18n';
 import { registerMessageHandler } from '@/background/message-handler';
 import {
   registerNavigationListeners,
@@ -14,12 +15,17 @@ void hardenVolatileSessionStorage();
 
 const browserApi = getBrowserApi();
 
-browserApi?.runtime.onInstalled.addListener(() => {
+browserApi?.runtime.onInstalled.addListener((details) => {
   void (async () => {
     try {
       await hardenVolatileSessionStorage();
       const settings = await loadUserSettings();
+      syncLocaleFromSetting(settings.language);
       await syncDnrTrackerBlocking(settings.enableDnrTrackerBlocking);
+      if (details?.reason === 'install' && !settings.onboardingCompleted && browserApi?.tabs) {
+        const onboardingUrl = browserApi.runtime.getURL('onboarding.html');
+        await browserApi.tabs.create({ url: onboardingUrl });
+      }
       safeLogger.info('service-worker', 'Wadjet initialized');
     } catch (error) {
       safeLogger.warn('service-worker', 'Error during onInstalled initialization', error);
@@ -32,6 +38,7 @@ browserApi?.runtime.onStartup.addListener(() => {
     try {
       await hardenVolatileSessionStorage();
       const settings = await loadUserSettings();
+      syncLocaleFromSetting(settings.language);
       await syncDnrTrackerBlocking(settings.enableDnrTrackerBlocking);
     } catch (error) {
       safeLogger.warn('service-worker', 'Error during onStartup initialization', error);

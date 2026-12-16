@@ -1,3 +1,5 @@
+import type { LanguageSetting } from '@/i18n/types';
+
 export type EvidenceType = 'confirmed_threat' | 'heuristic_warning' | 'informational';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
@@ -431,6 +433,8 @@ export interface SiteScanReport {
 }
 
 export interface UserSettings {
+  language: LanguageSetting;
+  onboardingCompleted: boolean;
   autoScan: boolean;
   sensitiveFormWarnings: boolean;
   trackerNotifications: boolean;

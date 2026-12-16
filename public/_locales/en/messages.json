@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "Wadjet — Privacy-First Website Security",
+    "description": "Extension full name"
+  },
+  "extShortName": {
+    "message": "Wadjet",
+    "description": "Extension short name"
+  },
+  "extDescription": {
+    "message": "See threats before they see you. Analyze website security, trackers, and sensitive forms locally without collecting your data.",
+    "description": "Extension description"
+  },
+  "actionTitle": {
+    "message": "Wadjet — Website Security & Privacy",
+    "description": "Toolbar action tooltip"
+  }
+}

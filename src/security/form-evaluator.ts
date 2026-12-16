@@ -1,8 +1,12 @@
+import { t } from '@/i18n';
 import {
-  VERIFIED_PAYMENT_DEDICATED_DOMAINS,
-  VERIFIED_PAYMENT_EXACT_HOSTS,
-} from '@/shared/constants';
-import { extractRegistrableDomainFast, isLocalhostHostFast } from '@/shared/domain-utils';
+  canTrustCrossDomainPaymentProcessor,
+  elevateRisk,
+  evaluateFormDestination,
+  identifyPaymentProcessor,
+  type FormReasonKey,
+} from '@/security/form-destination';
+import { extractRegistrableDomainFast } from '@/shared/domain-utils';
 import type {
   DetectedForm,
   FormAnalysisReport,
@@ -11,524 +15,33 @@ import type {
   SensitiveFieldType,
 } from '@/shared/types';
 
-const RISK_RANK: Record<DetectedForm['riskLevel'], number> = {
-  safe: 0,
-  caution: 1,
-  high: 2,
-};
+export { evaluateFormDestination, identifyPaymentProcessor } from '@/security/form-destination';
 
-function elevateRisk(
-  current: DetectedForm['riskLevel'],
-  candidate: DetectedForm['riskLevel']
-): DetectedForm['riskLevel'] {
-  return RISK_RANK[candidate] > RISK_RANK[current] ? candidate : current;
-}
-
-/**
- * Lookup whether an action/iframe hostname belongs to a verified dedicated payment
- * processor endpoint.
- *
- * SECURITY INVARIANT:
- * - Recognizes Stripe, PayPal, Adyen, Square, Braintree, etc. strictly on verified
- *   checkout/payment hosts or dedicated payment-only domains.
- * - Does NOT blindly trust arbitrary third-party merchant subdomains (e.g. `evil.shopify.com`)
- *   or domains merely containing a provider name (e.g. `stripe-checkout.evil.test`).
- */
-export function identifyPaymentProcessor(hostname: string): string | undefined {
-  let clean = hostname.toLowerCase();
-
-  while (clean.endsWith('.')) {
-    clean = clean.slice(0, -1);
-  }
-
-  if (!clean) return undefined;
-
-  if (Object.hasOwn(VERIFIED_PAYMENT_EXACT_HOSTS, clean)) {
-    return VERIFIED_PAYMENT_EXACT_HOSTS[clean];
-  }
-
-  const regDomain = extractRegistrableDomainFast(clean);
-  if (Object.hasOwn(VERIFIED_PAYMENT_DEDICATED_DOMAINS, clean)) {
-    return VERIFIED_PAYMENT_DEDICATED_DOMAINS[clean];
-  }
-  if (regDomain && Object.hasOwn(VERIFIED_PAYMENT_DEDICATED_DOMAINS, regDomain)) {
-    return VERIFIED_PAYMENT_DEDICATED_DOMAINS[regDomain];
-  }
-  return undefined;
-}
-
-/**
- * Determines whether a recognized payment processor should reduce cross-domain form risk.
- * Only applies over HTTPS when the form involves payment fields (and does NOT carry
- * password, personal_id, or file_upload exfiltration to an external payment host).
- */
-function canTrustCrossDomainPaymentProcessor(
-  paymentProcessorName: string | undefined,
-  isInsecureHttp: boolean,
-  sensitiveFields: SensitiveFieldType[]
-): boolean {
-  if (!paymentProcessorName || isInsecureHttp) return false;
-  const hasNonPaymentHighSensitivity =
-    sensitiveFields.includes('password') ||
-    sensitiveFields.includes('personal_id') ||
-    sensitiveFields.includes('file_upload');
-  if (hasNonPaymentHighSensitivity) return false;
-  return sensitiveFields.includes('payment_card') || sensitiveFields.length === 0;
-}
-
-function resolveActionUrl(
-  rawAction: string,
-  pageParsed: URL
-): {
-  isJavascript: boolean;
-  resolved: URL;
-} {
-  const trimmed = rawAction.trim();
-  const isJavascript = /^javascript:/i.test(trimmed);
-  if (!trimmed || isJavascript) {
-    return { isJavascript, resolved: pageParsed };
-  }
-  try {
-    return { isJavascript: false, resolved: new URL(trimmed, pageParsed.href) };
-  } catch {
-    return { isJavascript: false, resolved: pageParsed };
+function localizeSensitiveField(field: SensitiveFieldType): string {
+  switch (field) {
+    case 'password':
+      return t('report.fieldPassword');
+    case 'payment_card':
+      return t('report.fieldPaymentCard');
+    case 'email':
+      return t('report.fieldEmail');
+    case 'phone':
+      return t('report.fieldPhone');
+    case 'address':
+      return t('report.fieldAddress');
+    case 'personal_id':
+      return t('report.fieldPersonalId');
+    case 'file_upload':
+      return t('report.fieldFileUpload');
   }
 }
 
-function applyCrossDomainRisk(params: {
-  isCrossDomain: boolean;
-  isRecognizedPaymentProcessor: boolean;
-  paymentProcessorName?: string;
-  hasHighSensitivity: boolean;
-  sensitiveFields: SensitiveFieldType[];
-  actionDomain: string;
-  pageRegDomain: string;
-  riskLevel: DetectedForm['riskLevel'];
-  riskReasons: string[];
-}): DetectedForm['riskLevel'] {
-  const {
-    isCrossDomain,
-    isRecognizedPaymentProcessor,
-    paymentProcessorName,
-    hasHighSensitivity,
-    sensitiveFields,
-    actionDomain,
-    pageRegDomain,
-    riskReasons,
-  } = params;
-  let { riskLevel } = params;
-
-  if (!isCrossDomain) return riskLevel;
-  if (isRecognizedPaymentProcessor) {
-    riskReasons.push(
-      `Submits payment fields over HTTPS to recognized payment processor ${paymentProcessorName} (${actionDomain}).`
-    );
-    return riskLevel;
-  }
-  if (hasHighSensitivity) {
-    riskLevel = elevateRisk(riskLevel, 'high');
-    riskReasons.push(
-      `Submits sensitive fields (${sensitiveFields.join(', ')}) to an external domain ("${actionDomain}") that does not match the current site ("${pageRegDomain}").`
-    );
-  } else if (sensitiveFields.length > 0) {
-    riskLevel = elevateRisk(riskLevel, 'caution');
-    riskReasons.push(`Submits form data to a different domain ("${actionDomain}").`);
-  }
-  return riskLevel;
+function formatSensitiveFields(fields: SensitiveFieldType[]): string {
+  return fields.map(localizeSensitiveField).join(', ');
 }
 
-function evaluatePrimaryDestinationRisk(params: {
-  method: string;
-  isInsecureHttpSubmission: boolean;
-  destinationMutated: boolean;
-  previousActionUrl?: string;
-  isCrossDomain: boolean;
-  isRecognizedPaymentProcessor: boolean;
-  paymentProcessorName?: string;
-  isJavascriptAction: boolean;
-  hasHighSensitivity: boolean;
-  sensitiveFields: SensitiveFieldType[];
-  actionDomain: string;
-  pageRegDomain: string;
-}): { riskLevel: DetectedForm['riskLevel']; riskReasons: string[] } {
-  const {
-    method,
-    isInsecureHttpSubmission,
-    destinationMutated,
-    previousActionUrl,
-    isCrossDomain,
-    isRecognizedPaymentProcessor,
-    paymentProcessorName,
-    isJavascriptAction,
-    hasHighSensitivity,
-    sensitiveFields,
-    actionDomain,
-    pageRegDomain,
-  } = params;
-
-  const riskReasons: string[] = [];
-  let riskLevel: DetectedForm['riskLevel'] = 'safe';
-
-  if (isInsecureHttpSubmission && sensitiveFields.length > 0) {
-    riskLevel = elevateRisk(riskLevel, 'high');
-    riskReasons.push('Submits sensitive form fields over an unencrypted HTTP connection.');
-  } else if (isInsecureHttpSubmission) {
-    riskLevel = elevateRisk(riskLevel, 'caution');
-    riskReasons.push('Form destination uses unencrypted HTTP.');
-  }
-
-  const hasCredentialOrPayment =
-    sensitiveFields.includes('password') ||
-    sensitiveFields.includes('payment_card') ||
-    sensitiveFields.includes('personal_id');
-  if (method.toUpperCase() === 'GET' && hasCredentialOrPayment) {
-    riskLevel = elevateRisk(riskLevel, 'high');
-    riskReasons.push(
-      'Form uses HTTP GET with sensitive fields, which exposes entered credentials or payment data in the URL query string and browser history.'
-    );
-  }
-
-  if (destinationMutated) {
-    const isRiskyMutation = isCrossDomain || isInsecureHttpSubmission;
-    riskLevel = elevateRisk(riskLevel, isRiskyMutation && hasHighSensitivity ? 'high' : 'caution');
-    const prevSuffix = previousActionUrl ? ` (was ${previousActionUrl})` : '';
-    riskReasons.push(`Form destination changed dynamically after page load${prevSuffix}.`);
-  }
-
-  riskLevel = applyCrossDomainRisk({
-    isCrossDomain,
-    isRecognizedPaymentProcessor,
-    paymentProcessorName,
-    hasHighSensitivity,
-    sensitiveFields,
-    actionDomain,
-    pageRegDomain,
-    riskLevel,
-    riskReasons,
-  });
-
-  if (isJavascriptAction && hasHighSensitivity) {
-    riskLevel = elevateRisk(riskLevel, 'caution');
-    riskReasons.push('Form uses a javascript: action attribute alongside sensitive fields.');
-  }
-
-  return { riskLevel, riskReasons };
-}
-
-function evaluateSingleAlternate(
-  altRaw: string,
-  pageParsed: URL,
-  pageRegDomain: string,
-  jsActionDisplay: string,
-  sensitiveFields: SensitiveFieldType[],
-  hasHighSensitivity: boolean,
-  riskReasons: string[]
-): {
-  altClean: string;
-  altInsecure: boolean;
-  altUntrustedCrossDomain: boolean;
-  elevatedRisk?: DetectedForm['riskLevel'];
-} {
-  const alt = resolveActionUrl(altRaw, pageParsed);
-  const altNonHttp =
-    !alt.isJavascript && alt.resolved.protocol !== 'http:' && alt.resolved.protocol !== 'https:';
-  const altClean = formatCleanActionUrl(
-    alt.resolved,
-    alt.isJavascript,
-    altNonHttp,
-    jsActionDisplay
-  );
-  const altDomain = altNonHttp
-    ? alt.resolved.protocol.replace(/:$/, '')
-    : extractRegistrableDomainFast(alt.resolved.hostname);
-  const altInsecure =
-    !alt.isJavascript &&
-    !altNonHttp &&
-    alt.resolved.protocol === 'http:' &&
-    !isLocalhostHostFast(alt.resolved.hostname);
-  const altCrossDomain = Boolean(
-    altNonHttp || (!alt.isJavascript && altDomain && pageRegDomain && altDomain !== pageRegDomain)
-  );
-  const altPayName = altCrossDomain ? identifyPaymentProcessor(alt.resolved.hostname) : undefined;
-  const altTrustedPay = canTrustCrossDomainPaymentProcessor(
-    altPayName,
-    altInsecure,
-    sensitiveFields
-  );
-
-  let elevatedRisk: DetectedForm['riskLevel'] | undefined;
-  if (altInsecure) {
-    elevatedRisk = sensitiveFields.length > 0 ? 'high' : 'caution';
-    riskReasons.push(`An alternate submit button targets unencrypted HTTP ("${altClean}").`);
-  }
-
-  const altUntrustedCrossDomain = altCrossDomain && !altTrustedPay;
-  if (altUntrustedCrossDomain && hasHighSensitivity) {
-    elevatedRisk = elevateRisk(elevatedRisk ?? 'safe', 'high');
-    riskReasons.push(
-      `An alternate submit button sends sensitive fields externally to "${altDomain}".`
-    );
-  } else if (altUntrustedCrossDomain && sensitiveFields.length > 0) {
-    elevatedRisk = elevateRisk(elevatedRisk ?? 'safe', 'caution');
-    riskReasons.push(`An alternate submit button targets external domain "${altDomain}".`);
-  }
-
-  return { altClean, altInsecure, altUntrustedCrossDomain, elevatedRisk };
-}
-
-function evaluateAlternateDestinations(params: {
-  alternateRawActions: string[];
-  pageParsed: URL;
-  pageRegDomain: string;
-  primaryCleanUrl: string;
-  jsActionDisplay: string;
-  sensitiveFields: SensitiveFieldType[];
-  hasHighSensitivity: boolean;
-  riskLevel: DetectedForm['riskLevel'];
-  riskReasons: string[];
-  isInsecureHttpSubmission: boolean;
-  isCrossDomain: boolean;
-  isRecognizedPaymentProcessor: boolean;
-}): {
-  alternateDestinations: string[];
-  riskLevel: DetectedForm['riskLevel'];
-  isInsecureHttpSubmission: boolean;
-  isCrossDomain: boolean;
-  isRecognizedPaymentProcessor: boolean;
-} {
-  const {
-    alternateRawActions,
-    pageParsed,
-    pageRegDomain,
-    primaryCleanUrl,
-    jsActionDisplay,
-    sensitiveFields,
-    hasHighSensitivity,
-    riskReasons,
-  } = params;
-
-  let { riskLevel, isInsecureHttpSubmission, isCrossDomain, isRecognizedPaymentProcessor } = params;
-  const alternateDestinations: string[] = [];
-
-  for (const altRaw of alternateRawActions) {
-    const res = evaluateSingleAlternate(
-      altRaw,
-      pageParsed,
-      pageRegDomain,
-      jsActionDisplay,
-      sensitiveFields,
-      hasHighSensitivity,
-      riskReasons
-    );
-    if (res.altClean === primaryCleanUrl || alternateDestinations.includes(res.altClean)) continue;
-    alternateDestinations.push(res.altClean);
-    if (res.altInsecure) isInsecureHttpSubmission = true;
-    if (res.altUntrustedCrossDomain) {
-      isCrossDomain = true;
-      // An untrusted external formaction overrides primary payment-processor trust
-      isRecognizedPaymentProcessor = false;
-    }
-    if (res.elevatedRisk) riskLevel = elevateRisk(riskLevel, res.elevatedRisk);
-  }
-
-  return {
-    alternateDestinations,
-    riskLevel,
-    isInsecureHttpSubmission,
-    isCrossDomain,
-    isRecognizedPaymentProcessor,
-  };
-}
-
-function parsePageAndBaseUrl(
-  pageUrl: string,
-  baseUrl?: string
-): { pageParsed: URL; baseParsed: URL } {
-  let pageParsed: URL;
-  try {
-    pageParsed = new URL(pageUrl);
-  } catch {
-    pageParsed = new URL('https://invalid.local/');
-  }
-
-  let baseParsed: URL = pageParsed;
-  if (baseUrl) {
-    try {
-      const candidate = new URL(baseUrl, pageParsed.href);
-      if (candidate.protocol === 'http:' || candidate.protocol === 'https:') {
-        baseParsed = candidate;
-      }
-    } catch {
-      baseParsed = pageParsed;
-    }
-  }
-  return { pageParsed, baseParsed };
-}
-
-function formatCleanActionUrl(
-  resolvedAction: URL,
-  isJavascriptAction: boolean,
-  isNonHttpAction: boolean,
-  jsActionDisplay: string
-): string {
-  if (isJavascriptAction) return jsActionDisplay;
-  if (isNonHttpAction) return `${resolvedAction.protocol}[non-http-destination]`;
-  return resolvedAction.origin + resolvedAction.pathname;
-}
-
-/**
- * Evaluates a single form's destination URL (plus any alternate `formaction` submit destinations)
- * and structural metadata (NEVER input values!).
- */
-export function evaluateFormDestination(params: {
-  formId: string;
-  pageUrl: string;
-  baseUrl?: string;
-  rawAction: string;
-  method: string;
-  enctype: string;
-  sensitiveFields: SensitiveFieldType[];
-  destinationMutated?: boolean;
-  previousActionUrl?: string;
-  alternateRawActions?: string[];
-}): DetectedForm {
-  const {
-    formId,
-    pageUrl,
-    baseUrl,
-    rawAction,
-    method,
-    enctype,
-    sensitiveFields,
-    destinationMutated = false,
-    previousActionUrl,
-    alternateRawActions = [],
-  } = params;
-
-  const { pageParsed, baseParsed } = parsePageAndBaseUrl(pageUrl, baseUrl);
-
-  const primary = resolveActionUrl(rawAction, baseParsed);
-  const isJavascriptAction = primary.isJavascript;
-  const resolvedAction = primary.resolved;
-  const isNonHttpAction =
-    !isJavascriptAction &&
-    resolvedAction.protocol !== 'http:' &&
-    resolvedAction.protocol !== 'https:';
-
-  const pageRegDomain = extractRegistrableDomainFast(pageParsed.hostname);
-  const actionDomain = isNonHttpAction
-    ? resolvedAction.protocol.replace(/:$/, '')
-    : extractRegistrableDomainFast(resolvedAction.hostname);
-  const initialCrossDomain = Boolean(
-    isNonHttpAction ||
-    (!isJavascriptAction && actionDomain && pageRegDomain && actionDomain !== pageRegDomain)
-  );
-  const initialInsecureHttp =
-    !isJavascriptAction &&
-    !isNonHttpAction &&
-    resolvedAction.protocol === 'http:' &&
-    !isLocalhostHostFast(resolvedAction.hostname);
-
-  const jsActionDisplay = ['javascript', ':[handler]'].join('');
-  let sanitizedPreviousActionUrl: string | undefined;
-  if (previousActionUrl) {
-    const prevResolved = resolveActionUrl(previousActionUrl, baseParsed);
-    sanitizedPreviousActionUrl = prevResolved.isJavascript
-      ? jsActionDisplay
-      : prevResolved.resolved.origin + prevResolved.resolved.pathname;
-  }
-
-  const rawPaymentName = initialCrossDomain
-    ? identifyPaymentProcessor(resolvedAction.hostname)
-    : undefined;
-  const initialRecognizedPayment = canTrustCrossDomainPaymentProcessor(
-    rawPaymentName,
-    initialInsecureHttp,
-    sensitiveFields
-  );
-
-  const hasHighSensitivity =
-    sensitiveFields.includes('password') ||
-    sensitiveFields.includes('payment_card') ||
-    sensitiveFields.includes('personal_id') ||
-    sensitiveFields.includes('file_upload');
-
-  const primaryRisk = evaluatePrimaryDestinationRisk({
-    method,
-    isInsecureHttpSubmission: initialInsecureHttp,
-    destinationMutated,
-    previousActionUrl: sanitizedPreviousActionUrl,
-    isCrossDomain: initialCrossDomain,
-    isRecognizedPaymentProcessor: initialRecognizedPayment,
-    paymentProcessorName: initialRecognizedPayment ? rawPaymentName : undefined,
-    isJavascriptAction,
-    hasHighSensitivity,
-    sensitiveFields,
-    actionDomain,
-    pageRegDomain,
-  });
-
-  const primaryCleanUrl = formatCleanActionUrl(
-    resolvedAction,
-    isJavascriptAction,
-    isNonHttpAction,
-    jsActionDisplay
-  );
-
-  const altResult = evaluateAlternateDestinations({
-    alternateRawActions,
-    pageParsed: baseParsed,
-    pageRegDomain,
-    primaryCleanUrl,
-    jsActionDisplay,
-    sensitiveFields,
-    hasHighSensitivity,
-    riskLevel: primaryRisk.riskLevel,
-    riskReasons: primaryRisk.riskReasons,
-    isInsecureHttpSubmission: initialInsecureHttp,
-    isCrossDomain: initialCrossDomain,
-    isRecognizedPaymentProcessor: initialRecognizedPayment,
-  });
-
-  let { riskLevel } = altResult;
-  const {
-    alternateDestinations,
-    isInsecureHttpSubmission,
-    isCrossDomain,
-    isRecognizedPaymentProcessor,
-  } = altResult;
-  const paymentProcessorName = isRecognizedPaymentProcessor ? rawPaymentName : undefined;
-  const { riskReasons } = primaryRisk;
-
-  const hasMultipleSubmitDestinations = alternateDestinations.length > 0;
-  if (hasMultipleSubmitDestinations && hasHighSensitivity) {
-    riskLevel = elevateRisk(riskLevel, 'caution');
-    riskReasons.push(
-      `Form defines ${alternateDestinations.length + 1} distinct submit destinations via formaction overrides.`
-    );
-  }
-
-  return {
-    formId,
-    method: (method || 'GET').toUpperCase(),
-    actionUrl: primaryCleanUrl,
-    actionOrigin: isJavascriptAction || isNonHttpAction ? pageParsed.origin : resolvedAction.origin,
-    actionDomain: isJavascriptAction ? pageRegDomain : actionDomain,
-    isCrossDomain,
-    isRecognizedPaymentProcessor,
-    paymentProcessorName,
-    isInsecureHttpSubmission,
-    isJavascriptAction,
-    destinationMutated,
-    previousActionUrl: sanitizedPreviousActionUrl,
-    hasMultipleSubmitDestinations,
-    alternateDestinations: alternateDestinations.length > 0 ? alternateDestinations : undefined,
-    sensitiveFields,
-    hasFileUpload: sensitiveFields.includes('file_upload'),
-    enctype: enctype || 'application/x-www-form-urlencoded',
-    riskLevel,
-    riskReasons,
-  };
+function localizeFormReason(key: FormReasonKey, params?: Record<string, string | number>): string {
+  return t(`signals.${key}`, params);
 }
 
 function resolveExternalTargetDomain(form: DetectedForm, pageRegDomain: string): string {
@@ -550,7 +63,7 @@ function resolveExternalTargetDomain(form: DetectedForm, pageRegDomain: string):
       // ignore non-URL alternate entries
     }
   }
-  return form.actionDomain || 'external domain';
+  return form.actionDomain || t('report.externalDomain');
 }
 
 /**
@@ -573,6 +86,8 @@ function reevaluateUntrustedForm(
     destinationMutated: form.destinationMutated,
     previousActionUrl: form.previousActionUrl,
     alternateRawActions: form.alternateDestinations ?? [],
+    localizeReason: localizeFormReason,
+    localizeField: localizeSensitiveField,
   });
 
   // Upgrade cross-domain check with authoritative full PSL (`tldts`) when provided
@@ -628,12 +143,13 @@ function addInsecureSubmissionFindings(
       category: 'formDataSharing',
       severity: 'critical',
       evidenceType: 'confirmed_threat',
-      title: 'Password or payment form submits over unencrypted HTTP',
-      description: `A form containing ${insecureCriticalForm.sensitiveFields.join(', ')} is configured to submit to "${insecureCriticalForm.actionUrl}" over plain HTTP.`,
-      whyItMatters:
-        'Submitting passwords or payment cards over HTTP exposes them in plaintext to anyone monitoring your network.',
-      recommendation:
-        'Do not submit this form. Leave the page or verify an official HTTPS version of the website.',
+      title: t('findings.formHttpSensitiveTitle'),
+      description: t('findings.formHttpSensitiveDesc', {
+        fields: formatSensitiveFields(insecureCriticalForm.sensitiveFields),
+        url: insecureCriticalForm.actionUrl,
+      }),
+      whyItMatters: t('findings.formHttpSensitiveWhy'),
+      recommendation: t('findings.formHttpSensitiveRec'),
       source: 'Local Form Destination Inspector',
     });
   } else if (!urlInfo.isHttps && !urlInfo.isLocalhost && (hasPasswordField || hasPaymentField)) {
@@ -642,12 +158,10 @@ function addInsecureSubmissionFindings(
       category: 'formDataSharing',
       severity: 'critical',
       evidenceType: 'confirmed_threat',
-      title: 'Sensitive login or payment form hosted on unencrypted HTTP page',
-      description:
-        'This page displays password or payment input fields on an unencrypted HTTP website.',
-      whyItMatters:
-        'Even if a form attempts to post to HTTPS, an HTTP page itself can be tampered with on the network before submission.',
-      recommendation: 'Do not enter credentials or payment card details on HTTP pages.',
+      title: t('findings.formSensitiveOnHttpTitle'),
+      description: t('findings.formSensitiveOnHttpDesc'),
+      whyItMatters: t('findings.formSensitiveOnHttpWhy'),
+      recommendation: t('findings.formSensitiveOnHttpRec'),
       source: 'Local Form Destination Inspector',
     });
   } else if (insecureForms.length > 0) {
@@ -657,10 +171,12 @@ function addInsecureSubmissionFindings(
       category: 'formDataSharing',
       severity: 'medium',
       evidenceType: 'heuristic_warning',
-      title: `${insecureForms.length} form(s) submit over unencrypted HTTP`,
-      description: `Form destination "${firstInsecure?.actionUrl ?? 'HTTP endpoint'}" does not use HTTPS encryption.`,
-      whyItMatters: 'Data submitted via HTTP can be read or modified in transit.',
-      recommendation: 'Avoid submitting personal details through unencrypted forms.',
+      title: t('findings.formHttpGeneralTitle', { count: insecureForms.length }),
+      description: t('findings.formHttpGeneralDesc', {
+        url: firstInsecure?.actionUrl ?? 'HTTP',
+      }),
+      whyItMatters: t('findings.formHttpGeneralWhy'),
+      recommendation: t('findings.formHttpGeneralRec'),
       source: 'Local Form Destination Inspector',
     });
   }
@@ -684,11 +200,12 @@ function addCrossDomainAndGetFindings(
       category: 'formDataSharing',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'Sensitive form uses HTTP GET instead of POST',
-      description: `A form containing ${sensitiveGetForm.sensitiveFields.join(', ')} is configured with method="GET", which places entered values into the URL query string.`,
-      whyItMatters:
-        'GET parameters are stored in browser history, server access logs, and Referer headers, exposing passwords or payment details.',
-      recommendation: 'Do not submit passwords or payment details through a GET form.',
+      title: t('findings.formGetSensitiveTitle'),
+      description: t('findings.formGetSensitiveDesc', {
+        fields: formatSensitiveFields(sensitiveGetForm.sensitiveFields),
+      }),
+      whyItMatters: t('findings.formGetSensitiveWhy'),
+      recommendation: t('findings.formGetSensitiveRec'),
       source: 'Local Form Destination Inspector',
     });
   }
@@ -709,12 +226,14 @@ function addCrossDomainAndGetFindings(
       category: 'formDataSharing',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: `Sensitive form submits to external domain "${externalDomain}"`,
-      description: `A form containing ${sample.sensitiveFields.join(', ')} submits data to "${externalDomain}", which differs from the website you are visiting ("${urlInfo.registrableDomain}").`,
-      whyItMatters:
-        'Credential-harvesting and skimming pages frequently send submitted passwords, card details, or uploaded files to an attacker-controlled domain.',
-      recommendation:
-        'Confirm you recognize and trust the destination domain before clicking submit.',
+      title: t('findings.formCrossDomainTitle', { domain: externalDomain }),
+      description: t('findings.formCrossDomainDesc', {
+        fields: formatSensitiveFields(sample.sensitiveFields),
+        domain: externalDomain,
+        pageDomain: urlInfo.registrableDomain,
+      }),
+      whyItMatters: t('findings.formCrossDomainWhy'),
+      recommendation: t('findings.formCrossDomainRec'),
       source: 'Local Form Destination Inspector',
     });
   }
@@ -729,9 +248,6 @@ function addFormMutationFinding(findings: SecurityFinding[], mutatedForms: Detec
 
   const isRisky = Boolean(riskyMutated);
   const mutatedSensitive = mutatedForms.some((f) => f.sensitiveFields.length > 0);
-  const origSuffix = firstMutated.previousActionUrl
-    ? ` (originally "${firstMutated.previousActionUrl}")`
-    : '';
   let mutationSeverity: SecurityFinding['severity'] = 'low';
   if (isRisky) {
     mutationSeverity = mutatedSensitive ? 'critical' : 'high';
@@ -741,14 +257,15 @@ function addFormMutationFinding(findings: SecurityFinding[], mutatedForms: Detec
     category: 'formDataSharing',
     severity: mutationSeverity,
     evidenceType: isRisky ? 'heuristic_warning' : 'informational',
-    title: isRisky
-      ? 'Form submission destination changed after page load'
-      : 'Same-origin form action updated dynamically after page load',
-    description: `A script dynamically altered a form's destination to "${firstMutated.actionUrl}"${origSuffix}.`,
-    whyItMatters: isRisky
-      ? 'Malicious skimmers (such as Magecart attacks) sometimes hijack checkout or login forms by rewriting their submission URL after load.'
-      : 'Modern web apps often populate same-origin form actions during hydration, though unexpected mutations warrant review.',
-    recommendation: 'Verify the destination domain carefully before submitting any information.',
+    title: isRisky ? t('findings.formMutatedRiskyTitle') : t('findings.formMutatedSafeTitle'),
+    description: firstMutated.previousActionUrl
+      ? t('findings.formMutatedDescOrig', {
+          url: firstMutated.actionUrl,
+          orig: firstMutated.previousActionUrl,
+        })
+      : t('findings.formMutatedDesc', { url: firstMutated.actionUrl }),
+    whyItMatters: isRisky ? t('findings.formMutatedRiskyWhy') : t('findings.formMutatedSafeWhy'),
+    recommendation: t('findings.formMutatedRec'),
     source: 'Local Form Mutation Monitor',
   });
 }
@@ -817,12 +334,10 @@ export function buildFormAnalysisReport(params: {
       category: 'formDataSharing',
       severity: 'medium',
       evidenceType: 'heuristic_warning',
-      title: `Sensitive form has multiple submit destinations (${sensitiveMultiDest.length})`,
-      description: `A form containing sensitive fields defines alternate submit button destinations via formaction attributes.`,
-      whyItMatters:
-        'Alternate formaction buttons can send submitted inputs to a different destination than the form’s primary action URL.',
-      recommendation:
-        'Inspect the Form Submission Destinations table before clicking any submit button.',
+      title: t('findings.formMultiDestTitle', { count: sensitiveMultiDest.length }),
+      description: t('findings.formMultiDestDesc'),
+      whyItMatters: t('findings.formMultiDestWhy'),
+      recommendation: t('findings.formMultiDestRec'),
       source: 'Local Form Destination Inspector',
     });
   }
@@ -839,19 +354,17 @@ export function buildFormAnalysisReport(params: {
           .filter((x): x is string => Boolean(x)),
         ...paymentIframeProviders,
       ])
-    );
+    ).join(', ');
     findings.push({
       id: 'form-recognized-payment-provider',
       category: 'formDataSharing',
       severity: 'info',
       evidenceType: 'informational',
       isPositive: true,
-      title: `Recognized payment provider detected (${names.join(', ')})`,
-      description: `Payment handling uses ${names.join(', ')}, a recognized payment processor over HTTPS that isolates card details from the merchant’s own server.`,
-      whyItMatters:
-        'Hosted payment fields and recognized processors reduce exposure of card numbers, though you should still verify the merchant’s legitimacy.',
-      recommendation:
-        'Ensure the merchant website itself is trustworthy before completing payment.',
+      title: t('findings.formPaymentProviderTitle', { names }),
+      description: t('findings.formPaymentProviderDesc', { names }),
+      whyItMatters: t('findings.formPaymentProviderWhy'),
+      recommendation: t('findings.formPaymentProviderRec'),
       source: 'Local Form Destination Inspector',
     });
   }
@@ -867,12 +380,10 @@ export function buildFormAnalysisReport(params: {
         category: 'formDataSharing',
         severity: 'info',
         evidenceType: 'informational',
-        title: 'File upload form detected on this page',
-        description:
-          'This page allows file uploads. Verify the website’s trustworthiness before uploading sensitive documents (IDs, tax forms, financial records).',
-        whyItMatters: 'Uploaded documents cannot be recalled once transmitted to a remote server.',
-        recommendation:
-          'Check the domain reputation and privacy policy before uploading confidential files.',
+        title: t('findings.formFileUploadTitle'),
+        description: t('findings.formFileUploadDesc'),
+        whyItMatters: t('findings.formFileUploadWhy'),
+        recommendation: t('findings.formFileUploadRec'),
         source: 'Local Form Structure Inspector',
       });
     }

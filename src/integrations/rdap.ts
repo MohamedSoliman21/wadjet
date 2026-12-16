@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import {
   fetchAllowlistedApi,
   getCachedThreatIntel,
@@ -87,12 +88,12 @@ function computeDomainAgeDays(createdDate: string | undefined, nowMs: number): n
 
 function buildRdapDetail(createdDate: string | undefined, registrar: string | undefined): string {
   if (!createdDate) {
-    return 'RDAP record retrieved, but registration creation date was not published by the registry.';
+    return t('intelDetail.rdapNoDate');
   }
   if (registrar) {
-    return `Registered on ${createdDate} via ${registrar}.`;
+    return t('intelDetail.rdapRegisteredVia', { date: createdDate, registrar });
   }
-  return `Registered on ${createdDate}.`;
+  return t('intelDetail.rdapRegisteredOn', { date: createdDate });
 }
 
 export function parseRdapResponse(
@@ -155,7 +156,7 @@ function buildRdapHttpError(statusCode: number, cleanDomain: string): RdapResult
       checkedAt: Date.now(),
       registrableDomain: cleanDomain,
       domainStatuses: [],
-      detail: 'No public RDAP record was found for this TLD or domain.',
+      detail: t('intelDetail.rdapNotFound'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -165,7 +166,7 @@ function buildRdapHttpError(statusCode: number, cleanDomain: string): RdapResult
       checkedAt: Date.now(),
       registrableDomain: cleanDomain,
       domainStatuses: [],
-      detail: 'RDAP server rate limit reached.',
+      detail: t('intelDetail.rdapRateLimit'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -174,7 +175,7 @@ function buildRdapHttpError(statusCode: number, cleanDomain: string): RdapResult
     checkedAt: Date.now(),
     registrableDomain: cleanDomain,
     domainStatuses: [],
-    detail: `RDAP registry returned HTTP ${statusCode}.`,
+    detail: t('intelDetail.rdapHttpError', { status: statusCode }),
     dataSentDisclosure: DISCLOSURE,
   };
 }
@@ -186,7 +187,7 @@ function handleRdapError(error: unknown, cleanDomain: string): RdapResult {
       checkedAt: Date.now(),
       registrableDomain: cleanDomain,
       domainStatuses: [],
-      detail: 'Local safety rate limit reached for RDAP requests.',
+      detail: t('intelDetail.rdapLocalRateLimit'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -197,7 +198,7 @@ function handleRdapError(error: unknown, cleanDomain: string): RdapResult {
       checkedAt: Date.now(),
       registrableDomain: cleanDomain,
       domainStatuses: [],
-      detail: 'RDAP server returned an unexpected non-JSON response.',
+      detail: t('intelDetail.rdapNonJson'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -208,9 +209,7 @@ function handleRdapError(error: unknown, cleanDomain: string): RdapResult {
     checkedAt: Date.now(),
     registrableDomain: cleanDomain,
     domainStatuses: [],
-    detail: isAbort
-      ? 'RDAP domain registration lookup timed out.'
-      : 'RDAP server could not be reached.',
+    detail: isAbort ? t('intelDetail.rdapTimeout') : t('intelDetail.rdapUnreachable'),
     dataSentDisclosure: DISCLOSURE,
   };
 }
@@ -232,7 +231,7 @@ export async function checkRdap(params: {
       status: 'disabled',
       registrableDomain: cleanDomain,
       domainStatuses: [],
-      detail: 'RDAP domain registration lookup is disabled in Settings.',
+      detail: t('intelDetail.rdapDisabled'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -242,7 +241,7 @@ export async function checkRdap(params: {
       status: 'unavailable',
       registrableDomain: cleanDomain,
       domainStatuses: [],
-      detail: 'RDAP domain lookup applies only to public registered domains.',
+      detail: t('intelDetail.rdapPublicOnly'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -276,7 +275,7 @@ export async function checkRdap(params: {
         checkedAt: Date.now(),
         registrableDomain: cleanDomain,
         domainStatuses: [],
-        detail: 'RDAP response could not be validated.',
+        detail: t('intelDetail.rdapInvalidResponse'),
         dataSentDisclosure: DISCLOSURE,
       };
     }

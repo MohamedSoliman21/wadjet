@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "Wadjet — गोपनीयता-प्रथम वेबसाइट सुरक्षा",
+    "description": "Extension full name"
+  },
+  "extShortName": {
+    "message": "Wadjet",
+    "description": "Extension short name"
+  },
+  "extDescription": {
+    "message": "खतरों को पहले ही पहचानें। बिना आपका डेटा एकत्र किए वेबसाइट सुरक्षा, ट्रैकर्स और संवेदनशील फ़ॉर्म का स्थानीय विश्लेषण करें।",
+    "description": "Extension description"
+  },
+  "actionTitle": {
+    "message": "Wadjet — वेबसाइट सुरक्षा और गोपनीयता",
+    "description": "Toolbar action tooltip"
+  }
+}

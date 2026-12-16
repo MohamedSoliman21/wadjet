@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/i18n/I18nContext';
 import type { RiskLevel } from '@/shared/types';
 
 interface RiskScoreRingProps {
@@ -15,6 +16,7 @@ const RING_STYLES: Record<RiskLevel, { strokeColor: string; textColor: string }>
 };
 
 export const RiskScoreRing: React.FC<RiskScoreRingProps> = ({ score, riskLevel, size = 86 }) => {
+  const { t } = useI18n();
   const strokeWidth = 7;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -26,7 +28,7 @@ export const RiskScoreRing: React.FC<RiskScoreRingProps> = ({ score, riskLevel, 
     <div
       className="relative inline-flex shrink-0 items-center justify-center"
       style={{ width: size, height: size }}
-      aria-label={score !== null ? `Risk score ${score} out of 100` : 'Risk score unknown'}
+      aria-label={score !== null ? t('ring.ariaScore', { score }) : t('ring.ariaUnknown')}
     >
       <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
         <circle
@@ -55,7 +57,7 @@ export const RiskScoreRing: React.FC<RiskScoreRingProps> = ({ score, riskLevel, 
           {score ?? '?'}
         </span>
         <span className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">
-          {score !== null ? '/ 100' : 'N/A'}
+          {score !== null ? '/ 100' : t('ring.na')}
         </span>
       </div>
     </div>

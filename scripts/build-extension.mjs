@@ -97,6 +97,7 @@ function verifyRequiredManifestAssets(manifest, targetDir) {
     manifest.options_ui?.page,
     'report.html',
     'warning.html',
+    'onboarding.html',
     ...Object.values(manifest.icons ?? {}),
     ...(manifest.content_scripts?.flatMap((cs) => cs.js ?? []) ?? []),
     ...(manifest.declarative_net_request?.rule_resources?.map((r) => r.path) ?? []),
@@ -374,6 +375,7 @@ async function buildExtension() {
           report: resolve(root, 'report.html'),
           warning: resolve(root, 'warning.html'),
           options: resolve(root, 'options.html'),
+          onboarding: resolve(root, 'onboarding.html'),
         },
         output: {
           entryFileNames: 'assets/[name]-[hash].js',

@@ -1,15 +1,16 @@
+import { t } from '@/i18n';
 import { DEFAULT_SCORING_CONFIG } from '@/shared/constants';
 import {
   buildEvidenceRecommendations,
   buildOverallSummary,
   explainCategoryScore,
-  SAFETY_DISCLAIMER,
+  getSafetyDisclaimer,
 } from '@/scoring/explanations';
 import {
   calculateFindingPenalty,
-  CATEGORY_LABELS,
   clampScore,
   computeHighestEvidenceSeverity,
+  getCategoryLabel,
   SEVERITY_RANK,
 } from '@/scoring/risk-rules';
 import type {
@@ -58,45 +59,62 @@ function buildScanCoverage(input: RiskScoringInput): ScanCoverage {
   const items: ScanCoverageItem[] = [];
   const incompleteReasons: string[] = [];
 
+  const domModuleName = t('coverage.domModule');
+  const headersModuleName = t('coverage.headersModule');
+
   items.push(
     {
-      module: 'URL & Phishing Analysis',
+      module: t('coverage.urlModule'),
       status: urlInfo.isWebUrl ? 'completed' : 'skipped',
-      detail: urlInfo.isWebUrl
-        ? 'Normalized URL, PSL domain, IDN/Punycode, and brand impersonation rules evaluated locally.'
-        : 'Non-HTTP/HTTPS page.',
+      detail: urlInfo.isWebUrl ? t('coverage.urlCompleted') : t('coverage.urlSkipped'),
     },
     {
-      module: 'Page DOM, Forms & Scripts',
+      module: domModuleName,
       status: hasPageSnapshot ? 'completed' : 'unavailable',
-      detail: hasPageSnapshot
-        ? 'Analyzed forms, destinations, resources, cookies (names only), and static script indicators.'
-        : 'Content script snapshot unavailable (page may be restricted or still loading).',
+      detail: hasPageSnapshot ? t('coverage.domCompleted') : t('coverage.domUnavailable'),
     }
   );
   if (!hasPageSnapshot && urlInfo.isWebUrl) {
-    incompleteReasons.push('Page content snapshot was unavailable');
+    incompleteReasons.push(t('coverage.domIncompleteReason'));
   }
 
   items.push({
-    module: 'HTTP Security Headers',
+    module: headersModuleName,
     status: transport.headersCaptured ? 'completed' : 'unavailable',
     detail: transport.headersCaptured
-      ? 'Main-frame HTTP security response headers observed.'
-      : 'Response headers were not captured on this navigation (reload to capture).',
+      ? t('coverage.headersCompleted')
+      : t('coverage.headersUnavailable'),
   });
   if (!transport.headersCaptured && urlInfo.isWebUrl && !urlInfo.isLocalhost) {
-    incompleteReasons.push('HTTP security headers were not yet captured');
+    incompleteReasons.push(t('coverage.headersIncompleteReason'));
   }
+
+  const formatExternalStatusLabel = (status: string): string => {
+    switch (status) {
+      case 'not_configured':
+        return t('intel.keyRequired');
+      case 'timeout':
+        return t('intel.timeout');
+      case 'rate_limited':
+        return t('intel.rateLimited');
+      case 'unavailable':
+      case 'error':
+        return t('intel.unavailable');
+      default:
+        return status.replaceAll('_', ' ');
+    }
+  };
 
   const mapExternalStatus = (name: string, status: string, detail: string): ScanCoverageItem => {
     if (status === 'disabled') {
-      return { module: name, status: 'skipped', detail: 'Disabled (Local-Only default).' };
+      return { module: name, status: 'skipped', detail: t('coverage.externalDisabled') };
     }
     if (status === 'available' || status === 'clean' || status === 'threat_detected') {
       return { module: name, status: 'completed', detail };
     }
-    incompleteReasons.push(`${name} check did not complete (${status.replaceAll('_', ' ')})`);
+    incompleteReasons.push(
+      t('coverage.externalIncompleteReason', { name, status: formatExternalStatusLabel(status) })
+    );
     return {
       module: name,
       status: status === 'not_configured' || status === 'unavailable' ? 'unavailable' : 'failed',
@@ -106,13 +124,13 @@ function buildScanCoverage(input: RiskScoringInput): ScanCoverage {
 
   items.push(
     mapExternalStatus(
-      'RDAP Domain Lookup',
+      t('coverage.rdapModule'),
       domainReputation.rdap.status,
       domainReputation.rdap.detail
     ),
-    mapExternalStatus('URLhaus Malware Lookup', malware.urlhaus.status, malware.urlhaus.detail),
+    mapExternalStatus(t('coverage.urlhausModule'), malware.urlhaus.status, malware.urlhaus.detail),
     mapExternalStatus(
-      'Google Safe Browsing',
+      t('coverage.safeBrowsingModule'),
       malware.safeBrowsing.status,
       malware.safeBrowsing.detail
     )
@@ -122,8 +140,8 @@ function buildScanCoverage(input: RiskScoringInput): ScanCoverage {
   const completedCount = activeItems.filter((i) => i.status === 'completed').length;
   const hasIncompleteExternal = items.some(
     (i) =>
-      i.module !== 'HTTP Security Headers' &&
-      i.module !== 'Page DOM, Forms & Scripts' &&
+      i.module !== headersModuleName &&
+      i.module !== domModuleName &&
       (i.status === 'failed' || i.status === 'unavailable')
   );
   const hasUnavailableActive = activeItems.some((i) => i.status === 'unavailable');
@@ -260,13 +278,13 @@ function computeCategoryBaseline(
   }
   if (category === 'privacyTracking') {
     if (!hasPageSnapshot) {
-      return { uninspectedSummary: 'Page resources were not inspected yet.' };
+      return { uninspectedSummary: t('explain.uninspectedResources') };
     }
     const baseline = privacy.trackerCount === 0 ? 96 : Math.max(70, 96 - privacy.trackerCount * 3);
     return { baseline, confidence: 'full' };
   }
   if (!hasPageSnapshot) {
-    return { uninspectedSummary: 'Page forms were not inspected yet.' };
+    return { uninspectedSummary: t('explain.uninspectedForms') };
   }
   return { baseline: 96, confidence: 'full' };
 }
@@ -454,12 +472,10 @@ export function assessWebsiteRisk(input: RiskScoringInput): RiskAssessment {
       confirmedThreatOverride: false,
       categories: buildUnknownCategories(config),
       findings,
-      recommendations: [
-        'Wadjet scans standard HTTP and HTTPS websites. Internal browser pages and local files are not scored.',
-      ],
+      recommendations: [t('explain.nonWebRec')],
       evidenceRecommendations,
-      summary: 'This page is not a standard web address (HTTP/HTTPS) and cannot be scored.',
-      disclaimer: SAFETY_DISCLAIMER,
+      summary: t('explain.nonWebSummary'),
+      disclaimer: getSafetyDisclaimer(),
     };
   }
 
@@ -480,15 +496,10 @@ export function assessWebsiteRisk(input: RiskScoringInput): RiskAssessment {
       categories: buildUnknownCategories(config),
       findings,
       recommendations:
-        recommendations.length > 0
-          ? recommendations
-          : [
-              'Reload the webpage or trigger a rescan so Wadjet can inspect forms, trackers, and transport headers.',
-            ],
+        recommendations.length > 0 ? recommendations : [t('explain.insufficientRec')],
       evidenceRecommendations,
-      summary:
-        'Insufficient information: page content, response headers, and external reputation data are not yet available.',
-      disclaimer: SAFETY_DISCLAIMER,
+      summary: t('explain.insufficientSummary'),
+      disclaimer: getSafetyDisclaimer(),
     };
   }
 
@@ -518,7 +529,7 @@ export function assessWebsiteRisk(input: RiskScoringInput): RiskAssessment {
     if ('uninspectedSummary' in base) {
       return {
         category,
-        label: CATEGORY_LABELS[category],
+        label: getCategoryLabel(category),
         weight,
         score: null,
         confidence: 'limited',
@@ -532,7 +543,7 @@ export function assessWebsiteRisk(input: RiskScoringInput): RiskAssessment {
 
     return {
       category,
-      label: CATEGORY_LABELS[category],
+      label: getCategoryLabel(category),
       weight,
       score,
       confidence: base.confidence,
@@ -593,7 +604,7 @@ export function assessWebsiteRisk(input: RiskScoringInput): RiskAssessment {
       overrideReason,
       categories,
     }),
-    disclaimer: SAFETY_DISCLAIMER,
+    disclaimer: getSafetyDisclaimer(),
   };
 }
 
@@ -607,11 +618,11 @@ function buildUnknownCategories(config: ScoringConfig): CategoryScore[] {
   ];
   return order.map((category) => ({
     category,
-    label: CATEGORY_LABELS[category],
+    label: getCategoryLabel(category),
     weight: config.weights[category],
     score: null,
     confidence: 'limited',
-    summary: 'Insufficient data available to score this category.',
+    summary: t('explain.unknownCategorySummary'),
     findingIds: [],
   }));
 }

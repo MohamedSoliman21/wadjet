@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import {
   fetchAllowlistedApi,
   getCachedThreatIntel,
@@ -103,8 +104,7 @@ function buildUrlhausHttpError(statusCode: number): UrlhausResult {
       checkedAt: Date.now(),
       threatCount: 0,
       tags: [],
-      detail:
-        'URLhaus requires a free Auth-Key header for API queries. Add your URLhaus Auth-Key in Wadjet Settings.',
+      detail: t('intelDetail.uhAuthRequired'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -114,7 +114,7 @@ function buildUrlhausHttpError(statusCode: number): UrlhausResult {
       checkedAt: Date.now(),
       threatCount: 0,
       tags: [],
-      detail: 'URLhaus API rate limit reached.',
+      detail: t('intelDetail.uhRateLimit'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -123,7 +123,7 @@ function buildUrlhausHttpError(statusCode: number): UrlhausResult {
     checkedAt: Date.now(),
     threatCount: 0,
     tags: [],
-    detail: `URLhaus API returned HTTP ${statusCode}.`,
+    detail: t('intelDetail.uhHttpError', { status: statusCode }),
     dataSentDisclosure: DISCLOSURE,
   };
 }
@@ -135,7 +135,7 @@ function handleUrlhausError(error: unknown): UrlhausResult {
       checkedAt: Date.now(),
       threatCount: 0,
       tags: [],
-      detail: 'Local safety rate limit reached for URLhaus requests.',
+      detail: t('intelDetail.uhLocalRateLimit'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -146,7 +146,7 @@ function handleUrlhausError(error: unknown): UrlhausResult {
       checkedAt: Date.now(),
       threatCount: 0,
       tags: [],
-      detail: 'Unexpected non-JSON response received from URLhaus API.',
+      detail: t('intelDetail.uhNonJson'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -157,7 +157,7 @@ function handleUrlhausError(error: unknown): UrlhausResult {
     checkedAt: Date.now(),
     threatCount: 0,
     tags: [],
-    detail: isAbort ? 'URLhaus lookup timed out.' : 'URLhaus service is currently unreachable.',
+    detail: isAbort ? t('intelDetail.uhTimeout') : t('intelDetail.uhUnreachable'),
     dataSentDisclosure: DISCLOSURE,
   };
 }
@@ -179,7 +179,7 @@ export async function checkUrlhaus(params: {
       status: 'disabled',
       threatCount: 0,
       tags: [],
-      detail: 'URLhaus malware host lookup is disabled in Settings.',
+      detail: t('intelDetail.uhDisabled'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -190,8 +190,7 @@ export async function checkUrlhaus(params: {
       status: 'unavailable',
       threatCount: 0,
       tags: [],
-      detail:
-        'Local and private-network addresses are not sent to external malware intelligence services.',
+      detail: t('intelDetail.uhPrivateBlocked'),
       dataSentDisclosure: DISCLOSURE,
     };
   }
@@ -233,7 +232,7 @@ export async function checkUrlhaus(params: {
         checkedAt: Date.now(),
         threatCount: 0,
         tags: [],
-        detail: 'Unexpected or invalid response structure from URLhaus API.',
+        detail: t('intelDetail.uhInvalidFormat'),
         dataSentDisclosure: DISCLOSURE,
       };
     }
@@ -252,7 +251,7 @@ export async function checkUrlhaus(params: {
           threatCount: Math.max(1, parsed.threatCount),
           tags: parsed.tags,
           blacklists: parsed.blacklists,
-          detail: `Host has ${Math.max(1, parsed.threatCount)} malware report(s) in URLhaus.`,
+          detail: t('intelDetail.uhMatched', { count: Math.max(1, parsed.threatCount) }),
           dataSentDisclosure: DISCLOSURE,
         }
       : {
@@ -261,7 +260,7 @@ export async function checkUrlhaus(params: {
           threatCount: 0,
           tags: [],
           blacklists: parsed.blacklists,
-          detail: 'Host is not listed in URLhaus malware database.',
+          detail: t('intelDetail.uhClean'),
           dataSentDisclosure: DISCLOSURE,
         };
 

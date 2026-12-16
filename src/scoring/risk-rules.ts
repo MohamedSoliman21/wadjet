@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import type { RiskCategory, SecurityFinding, Severity } from '@/shared/types';
 
 export const CATEGORY_LABELS: Record<RiskCategory, string> = {
@@ -7,6 +8,21 @@ export const CATEGORY_LABELS: Record<RiskCategory, string> = {
   privacyTracking: 'Privacy & Tracking',
   formDataSharing: 'Forms & Data Sharing',
 };
+
+export function getCategoryLabel(category: RiskCategory): string {
+  switch (category) {
+    case 'domainReputation':
+      return t('category.domainReputation');
+    case 'phishingMalware':
+      return t('category.phishingMalware');
+    case 'connectionSecurity':
+      return t('category.connectionSecurity');
+    case 'privacyTracking':
+      return t('category.privacyTracking');
+    case 'formDataSharing':
+      return t('category.formDataSharing');
+  }
+}
 
 export const SEVERITY_RANK: Record<Severity, number> = {
   critical: 0,

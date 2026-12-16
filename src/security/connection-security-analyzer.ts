@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import type {
   ConnectionSecurityReport,
   NormalizedUrlInfo,
@@ -93,8 +94,7 @@ function isSinglePolicyWeakForScripts(policy: string): { weak: boolean; reason?:
   if (!effectiveScript) {
     return {
       weak: true,
-      reason:
-        'CSP does not define script-src or default-src restrictions against script injection.',
+      reason: t('headers.cspNoScriptSrc'),
     };
   }
 
@@ -110,37 +110,36 @@ function isSinglePolicyWeakForScripts(policy: string): { weak: boolean; reason?:
       tokens.includes('data:') ||
       tokens.includes('blob:');
   const hasStrictDynamicOrNonce = tokens.some(
-    (t) =>
-      t === "'strict-dynamic'" ||
-      t.startsWith("'nonce-") ||
-      t.startsWith("'sha256-") ||
-      t.startsWith("'sha384-") ||
-      t.startsWith("'sha512-")
+    (tok) =>
+      tok === "'strict-dynamic'" ||
+      tok.startsWith("'nonce-") ||
+      tok.startsWith("'sha256-") ||
+      tok.startsWith("'sha384-") ||
+      tok.startsWith("'sha512-")
   );
 
   if (hasUnsafeEval && hasUnsafeInline) {
     return {
       weak: true,
-      reason:
-        'CSP allows both unsafe-inline and unsafe-eval for scripts, substantially weakening XSS protection.',
+      reason: t('headers.cspUnsafeBoth'),
     };
   }
   if (hasUnsafeEval) {
     return {
       weak: true,
-      reason: 'CSP permits unsafe-eval, allowing dynamic string-to-code execution.',
+      reason: t('headers.cspUnsafeEval'),
     };
   }
   if (hasUnsafeInline && !hasStrictDynamicOrNonce) {
     return {
       weak: true,
-      reason: 'CSP permits unsafe-inline scripts without nonces or hashes.',
+      reason: t('headers.cspUnsafeInline'),
     };
   }
   if (hasWildcard) {
     return {
       weak: true,
-      reason: 'CSP uses an overly broad wildcard or data/blob script source.',
+      reason: t('headers.cspWildcard'),
     };
   }
   return { weak: false };
@@ -149,7 +148,7 @@ function isSinglePolicyWeakForScripts(policy: string): { weak: boolean; reason?:
 function isWeakCsp(csp: string): { weak: boolean; reason?: string } {
   const policies = splitCspPolicies(csp);
   if (policies.length === 0) {
-    return { weak: true, reason: 'CSP header is empty.' };
+    return { weak: true, reason: t('headers.cspEmpty') };
   }
   // Per CSP3 spec, multiple CSP headers are intersected: if ANY policy strongly restricts scripts, it is enforced.
   let firstReason: string | undefined;
@@ -169,7 +168,7 @@ function evaluateHstsHeader(hsts: string | undefined): SecurityHeaderCheck {
       name: 'Strict-Transport-Security (HSTS)',
       present: false,
       status: 'missing',
-      explanation: 'Without HSTS, initial visits over HTTP may be vulnerable to downgrade attacks.',
+      explanation: t('headers.hstsMissing'),
     };
   }
   const maxAgeMatch = /max-age\s*=\s*"?(\d+)"?/i.exec(hsts);
@@ -180,9 +179,7 @@ function evaluateHstsHeader(hsts: string | undefined): SecurityHeaderCheck {
     present: true,
     valuePreview: hsts.slice(0, 120),
     status: isStrong ? 'strong' : 'weak',
-    explanation: isStrong
-      ? 'Instructs browsers to enforce HTTPS connections for this domain.'
-      : 'HSTS header is present, but max-age is shorter than recommended (6 months / 15552000s).',
+    explanation: isStrong ? t('headers.hstsStrong') : t('headers.hstsWeak'),
   };
 }
 
@@ -192,8 +189,7 @@ function evaluateCspHeader(csp: string | undefined): SecurityHeaderCheck {
       name: 'Content-Security-Policy (CSP)',
       present: false,
       status: 'missing',
-      explanation:
-        'Missing CSP makes it harder to contain injected third-party scripts if a site vulnerability occurs.',
+      explanation: t('headers.cspMissing'),
     };
   }
   const cspEval = isWeakCsp(csp);
@@ -203,8 +199,8 @@ function evaluateCspHeader(csp: string | undefined): SecurityHeaderCheck {
     valuePreview: csp.slice(0, 140),
     status: cspEval.weak ? 'weak' : 'strong',
     explanation: cspEval.weak
-      ? (cspEval.reason ?? 'CSP directives are overly permissive.')
-      : 'Restricts which scripts and resources the page is permitted to load, helping mitigate XSS and skimming.',
+      ? (cspEval.reason ?? t('headers.cspWeakDefault'))
+      : t('headers.cspStrong'),
   };
 }
 
@@ -218,7 +214,7 @@ function evaluateClickjackingHeader(
     .map((s) => s.trim())
     .filter(Boolean);
   const hasStrongXfo =
-    xfoTokens.length > 0 && xfoTokens.every((t) => t === 'DENY' || t === 'SAMEORIGIN');
+    xfoTokens.length > 0 && xfoTokens.every((tok) => tok === 'DENY' || tok === 'SAMEORIGIN');
 
   const framePolicies = csp
     ? splitCspPolicies(csp)
@@ -229,7 +225,7 @@ function evaluateClickjackingHeader(
     const tokens = val.toLowerCase().split(/\s+/).filter(Boolean);
     return (
       tokens.length > 0 &&
-      !tokens.some((t) => t === '*' || t === 'http:' || t === 'https:' || t.includes('*'))
+      !tokens.some((tok) => tok === '*' || tok === 'http:' || tok === 'https:' || tok.includes('*'))
     );
   });
   const hasStrongFrameAncestors = Boolean(strongFramePolicy);
@@ -241,7 +237,7 @@ function evaluateClickjackingHeader(
       present: true,
       valuePreview: preview.slice(0, 100),
       status: 'strong',
-      explanation: 'Helps prevent malicious sites from embedding this page inside hidden frames.',
+      explanation: t('headers.clickjackingStrong'),
     };
   }
   if (xfo || framePolicies.length > 0) {
@@ -251,16 +247,14 @@ function evaluateClickjackingHeader(
       present: true,
       valuePreview: preview.slice(0, 100),
       status: 'weak',
-      explanation:
-        'A framing header is present, but its value is overly permissive or non-standard (use DENY, SAMEORIGIN, or restricted CSP frame-ancestors).',
+      explanation: t('headers.clickjackingWeak'),
     };
   }
   return {
     name: 'Clickjacking Protection (X-Frame-Options / frame-ancestors)',
     present: false,
     status: 'missing',
-    explanation:
-      'No framing restriction header detected; sensitive actions could be framed on third-party sites.',
+    explanation: t('headers.clickjackingMissing'),
   };
 }
 
@@ -270,7 +264,7 @@ function evaluateXctoHeader(xcto: string | undefined): SecurityHeaderCheck {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const isNoSniff = tokens.length > 0 && tokens.every((t) => t === 'nosniff');
+  const isNoSniff = tokens.length > 0 && tokens.every((tok) => tok === 'nosniff');
   let status: SecurityHeaderCheck['status'] = 'missing';
   if (isNoSniff) {
     status = 'strong';
@@ -282,9 +276,7 @@ function evaluateXctoHeader(xcto: string | undefined): SecurityHeaderCheck {
     present: Boolean(xcto),
     valuePreview: xcto?.slice(0, 80),
     status,
-    explanation: isNoSniff
-      ? 'Prevents browsers from MIME-sniffing responses away from their declared content type.'
-      : 'Recommended "nosniff" directive is not set.',
+    explanation: isNoSniff ? t('headers.xctoStrong') : t('headers.xctoWeak'),
   };
 }
 
@@ -304,15 +296,13 @@ function evaluateReferrerHeader(referrer: string | undefined): SecurityHeaderChe
   const isStrongReferrer = strongReferrers.has(effectiveReferrer);
 
   let status: SecurityHeaderCheck['status'] = 'missing';
-  let explanation =
-    'Explicit privacy-preserving Referrer-Policy header was not detected (browser default applies).';
+  let explanation = t('headers.referrerMissing');
   if (isStrongReferrer) {
     status = 'strong';
-    explanation =
-      'Limits how much URL path information is shared with third-party websites when following links.';
+    explanation = t('headers.referrerStrong');
   } else if (referrer) {
     status = 'weak';
-    explanation = `Referrer-Policy "${effectiveReferrer}" may leak URL details across origins.`;
+    explanation = t('headers.referrerWeak', { value: effectiveReferrer });
   }
 
   return {
@@ -344,16 +334,13 @@ function evaluateHeaders(headers: ResponseHeaderMap, isHttps: boolean): Security
     permPolicy && (permPolicy === '*' || /=\s*(?:\*|\(\s*\*\s*\))/.test(permPolicy))
   );
   let permStatus: SecurityHeaderCheck['status'] = 'missing';
-  let permExplanation =
-    'No Permissions-Policy header detected restricting browser feature delegation.';
+  let permExplanation = t('headers.permMissing');
   if (permPolicy && isPermissivePermPolicy) {
     permStatus = 'weak';
-    permExplanation =
-      'Permissions-Policy uses wildcard (*) allowances that permit sensitive browser features across all origins.';
+    permExplanation = t('headers.permWeak');
   } else if (permPolicy) {
     permStatus = 'strong';
-    permExplanation =
-      'Restricts access to sensitive browser features (such as camera, microphone, or payment APIs).';
+    permExplanation = t('headers.permStrong');
   }
   checks.push({
     name: 'Permissions-Policy',
@@ -378,13 +365,10 @@ function addTransportFindings(
       category: 'connectionSecurity',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'Unencrypted HTTP connection (no HTTPS)',
-      description:
-        'This website is served over plain HTTP instead of HTTPS. Data sent to or received from this site is not encrypted in transit.',
-      whyItMatters:
-        'Anyone on the same Wi-Fi network, ISP, or intermediary network can read or modify traffic, including passwords and personal information.',
-      recommendation:
-        'Never enter passwords, payment cards, or private information on an unencrypted HTTP website.',
+      title: t('findings.transportNoHttpsTitle'),
+      description: t('findings.transportNoHttpsDesc'),
+      whyItMatters: t('findings.transportNoHttpsWhy'),
+      recommendation: t('findings.transportNoHttpsRec'),
       source: 'Local Connection Security Analyzer',
     });
   } else if (urlInfo.isHttps) {
@@ -394,13 +378,10 @@ function addTransportFindings(
       severity: 'info',
       evidenceType: 'informational',
       isPositive: true,
-      title: 'Encrypted HTTPS connection active',
-      description:
-        'Traffic between your browser and this website is encrypted via HTTPS. Note: HTTPS protects data in transit, but phishing and malicious websites also commonly use HTTPS.',
-      whyItMatters:
-        'Encryption prevents eavesdropping on your network connection, though it does not verify the website owner’s honesty.',
-      recommendation:
-        'Verify the domain identity and website reputation in addition to checking for HTTPS.',
+      title: t('report.findingHttpsTitle'),
+      description: t('report.findingHttpsDesc'),
+      whyItMatters: t('report.findingHttpsWhy'),
+      recommendation: t('report.findingHttpsRec'),
       source: 'Local Connection Security Analyzer',
     });
   }
@@ -411,11 +392,10 @@ function addTransportFindings(
       category: 'connectionSecurity',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: `Insecure active mixed content detected (${mixedActiveUrls.length} resource${mixedActiveUrls.length > 1 ? 's' : ''})`,
-      description: `This HTTPS page references ${mixedActiveUrls.length} active resource(s) (scripts, iframes, or stylesheets) over unencrypted HTTP.`,
-      whyItMatters:
-        'Active mixed content can be tampered with on the network to inject malicious code into an otherwise HTTPS page.',
-      recommendation: 'Avoid sharing sensitive information on pages loading insecure scripts.',
+      title: t('findings.transportMixedActiveTitle', { count: mixedActiveUrls.length }),
+      description: t('findings.transportMixedActiveDesc', { count: mixedActiveUrls.length }),
+      whyItMatters: t('findings.transportMixedActiveWhy'),
+      recommendation: t('findings.transportMixedActiveRec'),
       source: 'Local Mixed-Content Inspector',
     });
   }
@@ -426,11 +406,10 @@ function addTransportFindings(
       category: 'connectionSecurity',
       severity: 'low',
       evidenceType: 'heuristic_warning',
-      title: `Mixed passive media content detected (${mixedPassiveUrls.length} item${mixedPassiveUrls.length > 1 ? 's' : ''})`,
-      description: `This HTTPS page references ${mixedPassiveUrls.length} image, audio, or video resource(s) over plain HTTP.`,
-      whyItMatters:
-        'Passive HTTP resources can expose partial browsing activity or be altered by network intermediaries.',
-      recommendation: 'Site operators should migrate all embedded media URLs to HTTPS.',
+      title: t('findings.transportMixedPassiveTitle', { count: mixedPassiveUrls.length }),
+      description: t('findings.transportMixedPassiveDesc', { count: mixedPassiveUrls.length }),
+      whyItMatters: t('findings.transportMixedPassiveWhy'),
+      recommendation: t('findings.transportMixedPassiveRec'),
       source: 'Local Mixed-Content Inspector',
     });
   }
@@ -470,12 +449,12 @@ export function analyzeConnectionSecurity(params: {
         category: 'connectionSecurity',
         severity: 'low',
         evidenceType: 'informational',
-        title: `Missing recommended HTTP security headers (${missingCritical.length})`,
-        description: `The server response did not include: ${missingCritical.map((h) => h.name).join(', ')}.`,
-        whyItMatters:
-          'Security headers provide defense-in-depth against script injection, clickjacking, and protocol downgrade attacks.',
-        recommendation:
-          'Missing headers alone do not mean a site is malicious, but indicate weaker technical hardening.',
+        title: t('findings.transportMissingHeadersTitle', { count: missingCritical.length }),
+        description: t('findings.transportMissingHeadersDesc', {
+          headers: missingCritical.map((h) => h.name).join(', '),
+        }),
+        whyItMatters: t('findings.transportMissingHeadersWhy'),
+        recommendation: t('findings.transportMissingHeadersRec'),
         source: 'Local Header Inspector',
       });
     }
@@ -486,12 +465,12 @@ export function analyzeConnectionSecurity(params: {
         category: 'connectionSecurity',
         severity: 'low',
         evidenceType: 'informational',
-        title: `Weak HTTP security header configuration (${weakHeaders.length})`,
-        description: `Permissive or weak directives detected in: ${weakHeaders.map((h) => h.name).join(', ')}.`,
-        whyItMatters:
-          'Overly permissive policies such as unsafe-inline/unsafe-eval CSP or wildcard framing weaken browser defense-in-depth.',
-        recommendation:
-          'Review sensitive form destinations and site trustworthiness independently of headers.',
+        title: t('findings.transportWeakHeadersTitle', { count: weakHeaders.length }),
+        description: t('findings.transportWeakHeadersDesc', {
+          headers: weakHeaders.map((h) => h.name).join(', '),
+        }),
+        whyItMatters: t('findings.transportWeakHeadersWhy'),
+        recommendation: t('findings.transportWeakHeadersRec'),
         source: 'Local Header Inspector',
       });
     }
@@ -501,12 +480,10 @@ export function analyzeConnectionSecurity(params: {
       category: 'connectionSecurity',
       severity: 'info',
       evidenceType: 'informational',
-      title: 'HTTP response headers not yet captured for this tab',
-      description:
-        'Security headers are observed passively during main-frame page loads. Reload the page to capture live HTTP response headers.',
-      whyItMatters:
-        'Wadjet avoids issuing redundant background network requests to websites just to inspect headers.',
-      recommendation: 'Refresh the tab if you want to inspect the server security headers.',
+      title: t('report.findingHeadersTitle'),
+      description: t('report.findingHeadersDesc'),
+      whyItMatters: t('report.findingHeadersWhy'),
+      recommendation: t('report.findingHeadersRec'),
       source: 'Local Header Inspector',
     });
   }
@@ -519,8 +496,8 @@ export function analyzeConnectionSecurity(params: {
     mixedContentUrls: [...mixedActiveUrls, ...mixedPassiveUrls].slice(0, 20),
     headersCaptured,
     securityHeaders,
-    browserTlsNote: BROWSER_TLS_NOTE,
-    externalChecksRequiredNote: EXTERNAL_CHECKS_NOTE,
+    browserTlsNote: t('report.browserTlsNote') || BROWSER_TLS_NOTE,
+    externalChecksRequiredNote: t('report.externalTlsNote') || EXTERNAL_CHECKS_NOTE,
     findings,
   };
 }

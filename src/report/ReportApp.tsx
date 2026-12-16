@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Eye, FileText, Globe, RefreshCw, Settings, ShieldCheck } from 'lucide-react';
+import type { TranslationKey, TranslationParams } from '@/i18n';
+import { useI18n } from '@/i18n/I18nContext';
 import { WadjetLogo } from '@/ui/components/WadjetLogo';
 import { useTabScan } from '@/ui/hooks/useTabScan';
 import { DetailedReportView } from '@/report/DetailedReportView';
@@ -38,8 +40,9 @@ function renderReportBody(params: {
   report: SiteScanReport | null;
   initialSection?: string;
   switchView: (next: ActiveView) => void;
+  t: (key: TranslationKey, params?: TranslationParams) => string;
 }): React.ReactNode {
-  const { activeView, loading, error, report, initialSection, switchView } = params;
+  const { activeView, loading, error, report, initialSection, switchView, t } = params;
   if (activeView === 'settings') {
     return <SettingsView />;
   }
@@ -51,12 +54,8 @@ function renderReportBody(params: {
         className="flex flex-col items-center justify-center rounded-2xl border border-[#1E2D4A] bg-[#111B2E] py-16 text-center"
       >
         <RefreshCw className="h-7 w-7 animate-spin text-emerald-400" />
-        <p className="mt-3 text-sm font-medium text-slate-200">
-          Generating live website security &amp; privacy report...
-        </p>
-        <p className="mt-1 text-xs text-slate-500">
-          All temporary scan results stay strictly in volatile memory.
-        </p>
+        <p className="mt-3 text-sm font-medium text-slate-200">{t('report.generating')}</p>
+        <p className="mt-1 text-xs text-slate-500">{t('report.volatileNote')}</p>
       </div>
     );
   }
@@ -74,10 +73,9 @@ function renderReportBody(params: {
     return (
       <div className="rounded-2xl border border-[#1E2D4A] bg-[#111B2E] p-10 text-center">
         <ShieldCheck className="mx-auto h-10 w-10 text-slate-400" />
-        <h2 className="mt-3 text-base font-bold text-white">No Active Website Scan</h2>
+        <h2 className="mt-3 text-base font-bold text-white">{t('report.noActiveScanTitle')}</h2>
         <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
-          Open Wadjet from a standard HTTP or HTTPS browser tab to view its live security report and
-          privacy dashboard. Wadjet never stores past browsing history.
+          {t('report.noActiveScanBody')}
         </p>
       </div>
     );
@@ -96,6 +94,11 @@ function renderReportBody(params: {
 }
 
 export const ReportApp: React.FC = () => {
+  const { t } = useI18n();
+
+  useEffect(() => {
+    document.title = `${t('app.name')} — ${t('report.title')}`;
+  }, [t]);
   const initial = useMemo(() => parseQuery(), []);
   const [activeView, setActiveView] = useState<ActiveView>(initial.view);
   const { report, loading, rescanning, error, rescan } = useTabScan(
@@ -120,17 +123,19 @@ export const ReportApp: React.FC = () => {
             <WadjetLogo size={36} />
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight text-white">Wadjet</h1>
+                <h1 className="text-lg font-bold tracking-tight text-white">{t('app.name')}</h1>
                 <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-                  Know before you share
+                  {t('app.tagline')}
                 </span>
               </div>
               {report?.urlInfo.hostname && (
                 <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
                   <Globe className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                  <span className="font-mono text-slate-200">{report.urlInfo.hostname}</span>
+                  <span dir="ltr" className="font-mono text-slate-200">
+                    {report.urlInfo.hostname}
+                  </span>
                   {report.urlInfo.decodedHostname !== report.urlInfo.hostname && (
-                    <span className="text-[11px] text-amber-300">
+                    <span dir="ltr" className="text-[11px] text-amber-300">
                       ({report.urlInfo.decodedHostname})
                     </span>
                   )}
@@ -139,7 +144,7 @@ export const ReportApp: React.FC = () => {
             </div>
           </div>
 
-          <nav className="flex items-center gap-1.5" aria-label="Wadjet sections">
+          <nav className="flex items-center gap-1.5" aria-label={t('report.navAriaLabel')}>
             <button
               type="button"
               aria-current={activeView === 'report' ? 'page' : undefined}
@@ -151,7 +156,7 @@ export const ReportApp: React.FC = () => {
               }`}
             >
               <FileText className="h-3.5 w-3.5" />
-              Security Report
+              {t('report.tabOverview')}
             </button>
             <button
               type="button"
@@ -164,7 +169,7 @@ export const ReportApp: React.FC = () => {
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
-              Privacy Dashboard
+              {t('report.tabPrivacy')}
             </button>
             <button
               type="button"
@@ -177,7 +182,7 @@ export const ReportApp: React.FC = () => {
               }`}
             >
               <Settings className="h-3.5 w-3.5" />
-              Settings
+              {t('report.tabSettings')}
             </button>
 
             {activeView !== 'settings' && !initial.warningToken && (
@@ -185,11 +190,11 @@ export const ReportApp: React.FC = () => {
                 type="button"
                 onClick={() => rescan()}
                 disabled={loading || rescanning}
-                title="Rescan website"
-                className="ml-1 inline-flex items-center gap-1.5 rounded-xl border border-[#24375C] bg-[#0D1627] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-50"
+                title={t('common.rescan')}
+                className="ms-1 inline-flex items-center gap-1.5 rounded-xl border border-[#24375C] bg-[#0D1627] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${rescanning ? 'animate-spin' : ''}`} />
-                Rescan
+                {t('common.rescan')}
               </button>
             )}
           </nav>
@@ -205,6 +210,7 @@ export const ReportApp: React.FC = () => {
           report,
           initialSection: initial.section,
           switchView,
+          t,
         })}
       </main>
     </div>

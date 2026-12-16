@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { SEVERITY_RANK } from '@/scoring/risk-rules';
 import type {
   CategoryScore,
@@ -10,6 +11,10 @@ import type {
   SecurityFinding,
 } from '@/shared/types';
 
+export function getSafetyDisclaimer(): string {
+  return t('explain.disclaimer');
+}
+
 export const SAFETY_DISCLAIMER =
   'Wadjet provides risk indicators based on local analysis and any optional threat intelligence sources you enable. A high score or absence of warnings does not guarantee a website is completely safe, and HTTPS alone does not prove trustworthiness.';
 
@@ -21,7 +26,7 @@ export function explainCategoryScore(
   context?: { isHttps?: boolean; isLocalhost?: boolean }
 ): string {
   if (score === null) {
-    return 'Insufficient data available to assess this category.';
+    return t('explain.categoryInsufficient');
   }
 
   const confirmed = findings.find((f) => f.evidenceType === 'confirmed_threat');
@@ -29,34 +34,28 @@ export function explainCategoryScore(
 
   const leadConfirmed = confirmed;
   if (leadConfirmed) {
-    return `Confirmed security threat detected: ${leadConfirmed.title}.`;
+    return t('explain.categoryConfirmed', { title: leadConfirmed.title });
   }
 
   const leadWarning = warnings[0];
   if (leadWarning) {
-    return `${warnings.length} heuristic warning(s) identified, led by: ${leadWarning.title}.`;
+    return t('explain.categoryWarnings', { count: warnings.length, title: leadWarning.title });
   }
 
   switch (category) {
     case 'domainReputation':
-      return confidence === 'full'
-        ? 'No domain reputation warnings detected across local and external checks.'
-        : 'No local structural red flags found; external reputation feeds were not queried (ceiling applied).';
+      return confidence === 'full' ? t('explain.domainFull') : t('explain.domainLocal');
     case 'phishingMalware':
-      return confidence === 'full'
-        ? 'No phishing lookalike signals or confirmed malware listings detected.'
-        : 'No local phishing or malicious script indicators detected; external threat feeds were not queried.';
+      return confidence === 'full' ? t('explain.phishingFull') : t('explain.phishingLocal');
     case 'connectionSecurity':
       if (context?.isHttps === false) {
-        return context.isLocalhost
-          ? 'Local development HTTP connection on localhost (not encrypted over HTTPS).'
-          : 'Unencrypted HTTP connection detected (no HTTPS transport encryption).';
+        return context.isLocalhost ? t('explain.connectionLocalhost') : t('explain.connectionHttp');
       }
-      return 'Connection uses HTTPS with no critical transport issues detected (HTTPS encrypts transit only).';
+      return t('explain.connectionHttps');
     case 'privacyTracking':
-      return 'Minimal third-party tracking footprint observed on this page.';
+      return t('explain.privacyClean');
     case 'formDataSharing':
-      return 'No risky form submission destinations or unencrypted sensitive fields detected.';
+      return t('explain.formsClean');
   }
 }
 
@@ -112,35 +111,34 @@ export function buildOverallSummary(params: {
   } = params;
 
   if (finalVerdict === 'unknown' || overallScore === null) {
-    return 'Insufficient information was available to produce a reliable risk score for this page.';
+    return t('explain.summaryUnknown');
   }
 
   if (confirmedThreatOverride && overrideReason) {
-    return `Confirmed Threat override active: ${overrideReason}`;
+    return t('explain.summaryConfirmed', { reason: overrideReason });
   }
 
   if (finalVerdict === 'high_risk') {
-    return `Significant security or privacy risks were detected (score ${overallScore}/100). Avoid sharing passwords, payment details, or sensitive documents here.`;
+    return t('explain.summaryHighRisk', { score: overallScore });
   }
 
   if (finalVerdict === 'medium_risk') {
-    const incompleteNote =
-      scanCoverage.status === 'incomplete' ? ' Some enabled checks were incomplete.' : '';
-    return `Moderate risk indicators or caution signals were observed (score ${overallScore}/100).${incompleteNote} Review the individual findings before sharing sensitive information.`;
+    const incompleteNote = scanCoverage.status === 'incomplete' ? t('explain.incompleteNote') : '';
+    return t('explain.summaryMediumRisk', { score: overallScore, incompleteNote });
   }
 
   let scopeNote: string;
   if (scanCoverage.status === 'incomplete') {
     const missingDom = scanCoverage.items.some(
-      (i) => i.module === 'Page DOM, Forms & Scripts' && i.status !== 'completed'
+      (i) =>
+        (i.module === t('coverage.domModule') || i.module === 'Page DOM, Forms & Scripts') &&
+        i.status !== 'completed'
     );
-    scopeNote = missingDom
-      ? 'with incomplete coverage (page DOM, forms, and scripts were unavailable).'
-      : 'with incomplete external coverage (some enabled checks failed or were unavailable).';
+    scopeNote = missingDom ? t('explain.scopeMissingDom') : t('explain.scopeIncompleteExternal');
   } else if (confidence === 'full') {
-    scopeNote = 'based on local checks and enabled threat intelligence.';
+    scopeNote = t('explain.scopeFull');
   } else {
-    scopeNote = 'based on local on-device checks (external reputation feeds not queried).';
+    scopeNote = t('explain.scopeLocal');
   }
-  return `No major security threats were detected (score ${overallScore}/100) ${scopeNote}`;
+  return t('explain.summaryLowRisk', { score: overallScore, scopeNote });
 }

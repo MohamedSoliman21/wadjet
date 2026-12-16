@@ -10,6 +10,7 @@ import {
   returnTabToSafety,
   syncDnrTrackerBlocking,
 } from '@/background/navigation-monitor';
+import { syncLocaleFromSetting } from '@/i18n';
 import { getBrowserApi } from '@/shared/browser-api';
 import { safeLogger } from '@/shared/logger';
 import {
@@ -70,6 +71,13 @@ async function handleSettingsMessage(
   if (message.type === 'WADJET_UPDATE_SETTINGS') {
     const previous = await loadUserSettings();
     const settings = await saveUserSettings(message.settings);
+    syncLocaleFromSetting(settings.language);
+    if (
+      message.settings.language !== undefined &&
+      message.settings.language !== previous.language
+    ) {
+      await clearAllTemporaryData();
+    }
     if (message.settings.enableDnrTrackerBlocking !== undefined) {
       const synced = await syncDnrTrackerBlocking(settings.enableDnrTrackerBlocking);
       if (!synced) {
@@ -92,6 +100,7 @@ async function handleSettingsMessage(
   }
   if (message.type === 'WADJET_RESET_SETTINGS') {
     const settings = await resetUserSettings();
+    syncLocaleFromSetting(settings.language);
     const synced = await syncDnrTrackerBlocking(settings.enableDnrTrackerBlocking);
     if (!synced) {
       safeLogger.warn('messaging', 'DNR ruleset sync failed during settings reset');

@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { PROTECTED_BRANDS, type ProtectedBrand } from '@/security/brand-catalog';
 import { decodeHostnamePunycode } from '@/security/url-analyzer';
 import type {
@@ -182,17 +183,23 @@ function checkTyposquatMatch(
   const maxAllowedDist = brandKey.length >= 8 ? 2 : 1;
   if (dist <= 0 || dist > maxAllowedDist) return null;
 
-  impersonationSignals.push(`Domain closely resembles "${brand.name}" (edit distance ${dist})`);
+  impersonationSignals.push(
+    t('signals.impersonationTyposquat', { brand: brand.name, distance: dist })
+  );
   findings.push({
     id: 'phish-typosquat-lookalike',
     category: 'phishingMalware',
     severity: 'high',
     evidenceType: 'heuristic_warning',
-    title: `Possible typosquatted ${brand.name} domain`,
-    description: `"${registrableDomain}" is within ${dist} character edit(s) of "${brand.name}" (${brand.officialDomains[0]}).`,
-    whyItMatters:
-      'Typosquatted domains mimic popular websites to capture mistyped URLs or deceptive links in emails and messages.',
-    recommendation: `Verify the exact spelling of the web address before sharing any personal data or signing in.`,
+    title: t('findings.phishTyposquatTitle', { brand: brand.name }),
+    description: t('findings.phishTyposquatDesc', {
+      domain: registrableDomain,
+      distance: dist,
+      brand: brand.name,
+      official: brand.officialDomains[0] ?? '',
+    }),
+    whyItMatters: t('findings.phishTyposquatWhy'),
+    recommendation: t('findings.phishTyposquatRec'),
     source: 'Local Lookalike Analyzer',
   });
   return { lookalikeTarget: brand.name, lookalikeDistance: dist };
@@ -205,11 +212,14 @@ function addHomographFindings(urlInfo: NormalizedUrlInfo, findings: SecurityFind
       category: 'phishingMalware',
       severity: 'critical',
       evidenceType: 'heuristic_warning',
-      title: 'Mixed Unicode scripts detected in domain (homograph risk)',
-      description: `The hostname "${urlInfo.hostname}" (decoded: "${urlInfo.decodedHostname}") mixes multiple writing scripts (${urlInfo.scriptsDetected.join(', ')}), which can visually impersonate trusted domains.`,
-      whyItMatters:
-        'IDN homograph attacks substitute visually identical characters from other alphabets so a fake website looks indistinguishable from a legitimate one.',
-      recommendation: 'Avoid entering credentials or financial details on this website.',
+      title: t('findings.phishMixedScriptsTitle'),
+      description: t('findings.phishMixedScriptsDesc', {
+        hostname: urlInfo.hostname,
+        decoded: urlInfo.decodedHostname,
+        scripts: urlInfo.scriptsDetected.join(', '),
+      }),
+      whyItMatters: t('findings.phishMixedScriptsWhy'),
+      recommendation: t('findings.phishMixedScriptsRec'),
       source: 'Local IDN & Punycode Analyzer',
     });
   } else if (urlInfo.hasUnicodeNormalizationAnomaly) {
@@ -218,10 +228,10 @@ function addHomographFindings(urlInfo: NormalizedUrlInfo, findings: SecurityFind
       category: 'phishingMalware',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'Suspicious Unicode normalization characters in domain',
-      description: `The hostname contains non-standard Unicode compatibility or combining characters that differ under NFKC normalization.`,
-      whyItMatters: 'Non-canonical Unicode forms can disguise visually misleading domain names.',
-      recommendation: 'Inspect the exact ASCII Punycode hostname before trusting this site.',
+      title: t('findings.phishUnicodeNormTitle'),
+      description: t('findings.phishUnicodeNormDesc'),
+      whyItMatters: t('findings.phishUnicodeNormWhy'),
+      recommendation: t('findings.phishUnicodeNormRec'),
       source: 'Local IDN & Punycode Analyzer',
     });
   } else if (urlInfo.isPunycode) {
@@ -230,11 +240,13 @@ function addHomographFindings(urlInfo: NormalizedUrlInfo, findings: SecurityFind
       category: 'phishingMalware',
       severity: 'medium',
       evidenceType: 'heuristic_warning',
-      title: 'Internationalized (Punycode) domain detected',
-      description: `This domain uses Punycode encoding ("${urlInfo.hostname}", decoded: "${urlInfo.decodedHostname}"). While legitimate non-Latin domains also use Punycode, attackers sometimes exploit it for lookalike spoofing.`,
-      whyItMatters:
-        'Punycode domains can represent non-ASCII characters that resemble standard letters.',
-      recommendation: 'Double-check the domain spelling and verify you arrived here intentionally.',
+      title: t('findings.phishPunycodeTitle'),
+      description: t('findings.phishPunycodeDesc', {
+        hostname: urlInfo.hostname,
+        decoded: urlInfo.decodedHostname,
+      }),
+      whyItMatters: t('findings.phishPunycodeWhy'),
+      recommendation: t('findings.phishPunycodeRec'),
       source: 'Local IDN & Punycode Analyzer',
     });
   }
@@ -264,11 +276,13 @@ function checkCredentialHarvestingRisk(
   }
 
   const riskFactors: string[] = [];
-  if (lookalikeTarget) riskFactors.push(`lookalike domain targeting ${lookalikeTarget}`);
-  if (urlInfo.isIpAddress) riskFactors.push('direct IP address hosting');
-  if (homographRisk) riskFactors.push('IDN/homograph risk');
+  if (lookalikeTarget) {
+    riskFactors.push(t('signals.riskFactorLookalike', { brand: lookalikeTarget }));
+  }
+  if (urlInfo.isIpAddress) riskFactors.push(t('signals.riskFactorDirectIp'));
+  if (homographRisk) riskFactors.push(t('signals.riskFactorHomograph'));
   if (isVeryNewDomain) {
-    riskFactors.push(`very recently registered domain (${rdap?.domainAgeDays} days old)`);
+    riskFactors.push(t('signals.riskFactorVeryNewDomain', { days: rdap?.domainAgeDays ?? 0 }));
   }
 
   findings.push({
@@ -276,11 +290,10 @@ function checkCredentialHarvestingRisk(
     category: 'phishingMalware',
     severity: 'critical',
     evidenceType: 'heuristic_warning',
-    title: 'High-risk credential or payment form on suspicious domain',
-    description: `This page requests passwords or payment information while exhibiting high-risk domain characteristics: ${riskFactors.join(', ')}.`,
-    whyItMatters:
-      'The combination of sensitive input fields and suspicious domain traits is a primary indicator of credential-harvesting phishing pages.',
-    recommendation: 'Do not enter your password, credit card, or personal details on this page.',
+    title: t('findings.phishCredHarvestTitle'),
+    description: t('findings.phishCredHarvestDesc', { factors: riskFactors.join(', ') }),
+    whyItMatters: t('findings.phishCredHarvestWhy'),
+    recommendation: t('findings.phishCredHarvestRec'),
     source: 'Local Credential Protection Heuristics',
   });
   return true;
@@ -380,25 +393,30 @@ function checkVisualHomoglyph(
 
   if (!isMatch) return null;
 
-  const decodedSuffix =
-    urlInfo.decodedRegistrableDomain !== urlInfo.registrableDomain
-      ? ` (decoded: "${urlInfo.decodedRegistrableDomain}")`
-      : '';
+  impersonationSignals.push(t('signals.impersonationHomoglyph', { brand: brand.name }));
 
-  impersonationSignals.push(
-    `Domain label visually mimics "${brand.name}" using character or Unicode substitution`
-  );
-
+  const official = brand.officialDomains[0] ?? '';
+  const hasDecodedDiff = urlInfo.decodedRegistrableDomain !== urlInfo.registrableDomain;
   findings.push({
     id: 'phish-homoglyph-lookalike',
     category: 'phishingMalware',
     severity: 'critical',
     evidenceType: 'heuristic_warning',
-    title: `Possible ${brand.name} lookalike domain (homoglyph substitution)`,
-    description: `The domain "${urlInfo.registrableDomain}"${decodedSuffix} visually resembles "${brand.name}" (${brand.officialDomains[0]}), but is not an official ${brand.name} domain.`,
-    whyItMatters:
-      'Attackers register domains with lookalike ASCII or Unicode characters (such as Cyrillic "а" instead of Latin "a", or "1" instead of "l") to trick users into entering credentials or payment details.',
-    recommendation: `Do not enter passwords or payment information. Navigate directly to ${brand.officialDomains[0]} manually if you intended to visit ${brand.name}.`,
+    title: t('findings.phishHomoglyphTitle', { brand: brand.name }),
+    description: hasDecodedDiff
+      ? t('findings.phishHomoglyphDescDecoded', {
+          domain: urlInfo.registrableDomain,
+          decoded: urlInfo.decodedRegistrableDomain,
+          brand: brand.name,
+          official,
+        })
+      : t('findings.phishHomoglyphDesc', {
+          domain: urlInfo.registrableDomain,
+          brand: brand.name,
+          official,
+        }),
+    whyItMatters: t('findings.phishHomoglyphWhy'),
+    recommendation: t('findings.phishHomoglyphRec', { official, brand: brand.name }),
     source: 'Local Lookalike & Homograph Analyzer',
   });
 
@@ -426,19 +444,32 @@ function checkUnofficialBrandDomain(
   const highRiskUnofficial = urlInfo.isPrivateSuffixHost || urlInfo.suspiciousTld || hasActionPath;
 
   impersonationSignals.push(
-    `Exact brand name "${brand.name}" hosted on unofficial domain "${urlInfo.registrableDomain}"`
+    t('signals.impersonationUnofficial', {
+      brand: brand.name,
+      domain: urlInfo.registrableDomain,
+    })
   );
 
+  const official = brand.officialDomains[0] ?? '';
   findings.push({
     id: 'phish-brand-unofficial-domain',
     category: 'phishingMalware',
     severity: highRiskUnofficial ? 'high' : 'medium',
     evidenceType: 'heuristic_warning',
-    title: `Unofficial domain using "${brand.name}" brand name`,
-    description: `"${urlInfo.registrableDomain}" uses the "${brand.name}" name on an unofficial ${urlInfo.isPrivateSuffixHost ? 'shared multi-tenant hosting suffix' : 'domain extension'} rather than ${brand.officialDomains[0]}.`,
-    whyItMatters:
-      'Phishing campaigns frequently register exact brand names on alternate TLDs or free multi-tenant hosting platforms (such as github.io or pages.dev) to impersonate trusted organizations.',
-    recommendation: `Verify that you are on an official ${brand.name} website (${brand.officialDomains[0]}) before signing in or sharing sensitive data.`,
+    title: t('findings.phishUnofficialTitle', { brand: brand.name }),
+    description: urlInfo.isPrivateSuffixHost
+      ? t('findings.phishUnofficialDescMultiTenant', {
+          domain: urlInfo.registrableDomain,
+          brand: brand.name,
+          official,
+        })
+      : t('findings.phishUnofficialDescTld', {
+          domain: urlInfo.registrableDomain,
+          brand: brand.name,
+          official,
+        }),
+    whyItMatters: t('findings.phishUnofficialWhy'),
+    recommendation: t('findings.phishUnofficialRec', { brand: brand.name, official }),
     source: 'Local Lookalike Analyzer',
   });
 
@@ -472,7 +503,10 @@ function checkBrandSubdomain(
   if (!brandInSubdomain) return null;
 
   impersonationSignals.push(
-    `Brand name "${brand.name}" appears in subdomain of unrelated domain "${urlInfo.registrableDomain}"`
+    t('signals.impersonationSubdomain', {
+      brand: brand.name,
+      domain: urlInfo.registrableDomain,
+    })
   );
 
   findings.push({
@@ -480,11 +514,14 @@ function checkBrandSubdomain(
     category: 'phishingMalware',
     severity: 'high',
     evidenceType: 'heuristic_warning',
-    title: `Brand name "${brand.name}" used in unrelated subdomain`,
-    description: `The subdomain references "${brand.name}", while the actual owning domain is "${urlInfo.registrableDomain}" (not ${brand.officialDomains[0]}).`,
-    whyItMatters:
-      'Phishing links commonly place a trusted brand name in the subdomain (e.g., brand.login.otherdomain.tld) so users overlook the actual controlling domain.',
-    recommendation: `Treat login or payment prompts on "${urlInfo.registrableDomain}" with extreme caution.`,
+    title: t('findings.phishBrandSubTitle', { brand: brand.name }),
+    description: t('findings.phishBrandSubDesc', {
+      brand: brand.name,
+      domain: urlInfo.registrableDomain,
+      official: brand.officialDomains[0] ?? '',
+    }),
+    whyItMatters: t('findings.phishBrandSubWhy'),
+    recommendation: t('findings.phishBrandSubRec', { domain: urlInfo.registrableDomain }),
     source: 'Local Lookalike Analyzer',
   });
 
@@ -529,7 +566,10 @@ function checkCompoundBrandDomain(
   if (!isSuspicious) return null;
 
   impersonationSignals.push(
-    `Domain combines "${brand.name}" with extra tokens ("${urlInfo.registrableDomain}")`
+    t('signals.impersonationCompound', {
+      brand: brand.name,
+      domain: urlInfo.registrableDomain,
+    })
   );
 
   findings.push({
@@ -537,11 +577,13 @@ function checkCompoundBrandDomain(
     category: 'phishingMalware',
     severity: 'high',
     evidenceType: 'heuristic_warning',
-    title: `Suspicious domain referencing "${brand.name}"`,
-    description: `"${urlInfo.registrableDomain}" combines the "${brand.name}" brand name with additional words or hyphens on an unofficial domain.`,
-    whyItMatters:
-      'Impersonation sites often pair a trusted brand name with words like "verify", "secure", or "account" on disposable or shared hosting domains.',
-    recommendation: `Confirm this domain through an official ${brand.name} channel before signing in or sharing details.`,
+    title: t('findings.phishCompoundTitle', { brand: brand.name }),
+    description: t('findings.phishCompoundDesc', {
+      domain: urlInfo.registrableDomain,
+      brand: brand.name,
+    }),
+    whyItMatters: t('findings.phishCompoundWhy'),
+    recommendation: t('findings.phishCompoundRec', { brand: brand.name }),
     source: 'Local Lookalike Analyzer',
   });
 
@@ -607,13 +649,10 @@ export function analyzePhishingRisk(
       category: 'phishingMalware',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'Deceptive "@" symbol in website address',
-      description:
-        'The URL contains an "@" symbol in the authority section. Browsers ignore everything before "@" as userinfo and navigate to the domain after it.',
-      whyItMatters:
-        'Attackers use "https://trusted-site.com@malicious-site.tld" to disguise the true destination domain.',
-      recommendation:
-        'Verify the actual domain displayed by Wadjet before interacting with this page.',
+      title: t('findings.phishAtSymbolTitle'),
+      description: t('findings.phishAtSymbolDesc'),
+      whyItMatters: t('findings.phishAtSymbolWhy'),
+      recommendation: t('findings.phishAtSymbolRec'),
       source: 'Local URL Analyzer',
     });
   }

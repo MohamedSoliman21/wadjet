@@ -1,3 +1,5 @@
+import { t } from '@/i18n';
+import { hasDoubleFileExtension } from '@/security/url-analyzer';
 import type {
   DomainReputationReport,
   NormalizedUrlInfo,
@@ -6,6 +8,22 @@ import type {
   SecurityFinding,
   UrlhausResult,
 } from '@/shared/types';
+
+function translateRdapStatusLabel(status: RdapResult['status']): string {
+  switch (status) {
+    case 'timeout':
+      return t('intel.timeout');
+    case 'rate_limited':
+      return t('intel.rateLimited');
+    case 'disabled':
+      return t('intel.disabled');
+    case 'available':
+      return t('intel.clean');
+    case 'error':
+    case 'unavailable':
+      return t('intel.unavailable');
+  }
+}
 
 function addLocalUrlReputationFindings(
   urlInfo: NormalizedUrlInfo,
@@ -17,12 +35,10 @@ function addLocalUrlReputationFindings(
       category: 'domainReputation',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'Website accessed directly via IP address',
-      description: `This page is hosted on a raw IP address ("${urlInfo.hostname}") rather than a registered domain name.`,
-      whyItMatters:
-        'Legitimate consumer services rarely ask users to browse or sign in using raw IP addresses; attackers frequently use raw IPs to bypass domain-based security filters.',
-      recommendation:
-        'Do not enter credentials or payment information on raw IP addresses unless you manage the server.',
+      title: t('findings.repIpTitle'),
+      description: t('findings.repIpDesc', { hostname: urlInfo.hostname }),
+      whyItMatters: t('findings.repIpWhy'),
+      recommendation: t('findings.repIpRec'),
       source: 'Local Domain Reputation Analyzer',
     });
   }
@@ -33,12 +49,10 @@ function addLocalUrlReputationFindings(
       category: 'domainReputation',
       severity: 'low',
       evidenceType: 'heuristic_warning',
-      title: `Top-level domain ".${urlInfo.tld}" is frequently abused`,
-      description: `The ".${urlInfo.tld}" extension is statistically overrepresented in short-lived phishing and spam campaigns, though legitimate sites also use it.`,
-      whyItMatters:
-        'Low-cost or lightly moderated TLDs are often chosen for disposable malicious infrastructure.',
-      recommendation:
-        'Verify the website’s identity through independent channels before sharing sensitive data.',
+      title: t('findings.repTldTitle', { tld: urlInfo.tld }),
+      description: t('findings.repTldDesc', { tld: urlInfo.tld }),
+      whyItMatters: t('findings.repTldWhy'),
+      recommendation: t('findings.repTldRec'),
       source: 'Local Domain Reputation Analyzer',
     });
   }
@@ -49,11 +63,14 @@ function addLocalUrlReputationFindings(
       category: 'domainReputation',
       severity: 'medium',
       evidenceType: 'heuristic_warning',
-      title: `Deeply nested subdomain structure (${urlInfo.subdomainDepth} levels)`,
-      description: `The hostname "${urlInfo.hostname}" uses ${urlInfo.subdomainDepth} subdomain levels above "${urlInfo.registrableDomain}".`,
-      whyItMatters:
-        'Deeply nested subdomains are sometimes used to push the true registrable domain out of sight on small screens.',
-      recommendation: `Confirm that you trust the root domain "${urlInfo.registrableDomain}".`,
+      title: t('findings.repDeepSubTitle', { depth: urlInfo.subdomainDepth }),
+      description: t('findings.repDeepSubDesc', {
+        hostname: urlInfo.hostname,
+        depth: urlInfo.subdomainDepth,
+        domain: urlInfo.registrableDomain,
+      }),
+      whyItMatters: t('findings.repDeepSubWhy'),
+      recommendation: t('findings.repDeepSubRec', { domain: urlInfo.registrableDomain }),
       source: 'Local Domain Reputation Analyzer',
     });
   }
@@ -64,25 +81,24 @@ function addLocalUrlReputationFindings(
       category: 'domainReputation',
       severity: 'low',
       evidenceType: 'heuristic_warning',
-      title: `Non-standard network port (:${urlInfo.port})`,
-      description: `This website is served on port ${urlInfo.port} instead of standard web ports (80/443).`,
-      whyItMatters:
-        'Public consumer websites rarely operate on non-standard ports; phishing kits and temporary C2 panels frequently do.',
-      recommendation: 'Verify the website identity before entering credentials or personal data.',
+      title: t('findings.repPortTitle', { port: urlInfo.port }),
+      description: t('findings.repPortDesc', { port: urlInfo.port }),
+      whyItMatters: t('findings.repPortWhy'),
+      recommendation: t('findings.repPortRec'),
       source: 'Local URL Analyzer',
     });
   }
 
-  if (urlInfo.suspiciousPatterns.some((p) => p.includes('double file extension'))) {
+  if (hasDoubleFileExtension(urlInfo.pathname)) {
     findings.push({
       id: 'rep-double-extension',
       category: 'domainReputation',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'Suspicious double file extension in URL',
-      description: 'The URL path mimics a document name ending with an executable extension.',
-      whyItMatters: 'Malware campaigns disguise executables as invoices or PDFs.',
-      recommendation: 'Do not open or download files from this link.',
+      title: t('findings.repDoubleExtTitle'),
+      description: t('findings.repDoubleExtDesc'),
+      whyItMatters: t('findings.repDoubleExtWhy'),
+      recommendation: t('findings.repDoubleExtRec'),
       source: 'Local URL Analyzer',
     });
   }
@@ -102,12 +118,14 @@ function addRdapReputationFindings(
         category: 'domainReputation',
         severity: 'high',
         evidenceType: 'heuristic_warning',
-        title: `Newly registered domain (${rdap.domainAgeDays} days old)`,
-        description: `RDAP records show "${urlInfo.registrableDomain}" was registered on ${rdap.createdDate ?? 'a recent date'} (${rdap.domainAgeDays} days ago).`,
-        whyItMatters:
-          'Many phishing and scam websites operate on newly registered domains less than 30 days old before being taken down.',
-        recommendation:
-          'Exercise heightened caution before entering passwords, financial details, or personal documents on very new domains.',
+        title: t('findings.repRdapVeryNewTitle', { days: rdap.domainAgeDays }),
+        description: t('findings.repRdapVeryNewDesc', {
+          domain: urlInfo.registrableDomain,
+          date: rdap.createdDate ?? t('findings.repRecentDate'),
+          days: rdap.domainAgeDays,
+        }),
+        whyItMatters: t('findings.repRdapVeryNewWhy'),
+        recommendation: t('findings.repRdapVeryNewRec'),
         source: 'RDAP Registration Lookup',
       });
     } else if (rdap.domainAgeDays < 90) {
@@ -116,27 +134,33 @@ function addRdapReputationFindings(
         category: 'domainReputation',
         severity: 'medium',
         evidenceType: 'heuristic_warning',
-        title: `Relatively new domain (${rdap.domainAgeDays} days old)`,
-        description: `RDAP records indicate "${urlInfo.registrableDomain}" has been registered for ${rdap.domainAgeDays} days.`,
-        whyItMatters:
-          'Newer domains have a shorter track record and warrant closer verification before trusting with sensitive data.',
-        recommendation: 'Verify the business or organization behind this website independently.',
+        title: t('findings.repRdapYoungTitle', { days: rdap.domainAgeDays }),
+        description: t('findings.repRdapYoungDesc', {
+          domain: urlInfo.registrableDomain,
+          days: rdap.domainAgeDays,
+        }),
+        whyItMatters: t('findings.repRdapYoungWhy'),
+        recommendation: t('findings.repRdapYoungRec'),
         source: 'RDAP Registration Lookup',
       });
     } else if (rdap.domainAgeDays >= 365) {
       const years = Math.floor(rdap.domainAgeDays / 365);
-      const viaRegistrar = rdap.registrar ? ` via ${rdap.registrar}` : '';
       findings.push({
         id: 'rep-rdap-established',
         category: 'domainReputation',
         severity: 'info',
         evidenceType: 'informational',
         isPositive: true,
-        title: `Established domain registration (${years}+ year${years > 1 ? 's' : ''})`,
-        description: `RDAP registration records show "${urlInfo.registrableDomain}" was created ${years} year(s) ago${viaRegistrar}. Note: Older domains can still be compromised.`,
-        whyItMatters:
-          'Longer registration history reduces the likelihood of a disposable phishing site, though it is not a guarantee of safety.',
-        recommendation: 'Combine domain age with HTTPS, form destination, and privacy checks.',
+        title: t('findings.repRdapEstTitle', { years }),
+        description: rdap.registrar
+          ? t('findings.repRdapEstDescVia', {
+              domain: urlInfo.registrableDomain,
+              years,
+              registrar: rdap.registrar,
+            })
+          : t('findings.repRdapEstDesc', { domain: urlInfo.registrableDomain, years }),
+        whyItMatters: t('findings.repRdapEstWhy'),
+        recommendation: t('findings.repRdapEstRec'),
         source: 'RDAP Registration Lookup',
       });
     }
@@ -149,11 +173,12 @@ function addRdapReputationFindings(
       category: 'domainReputation',
       severity: 'info',
       evidenceType: 'informational',
-      title: `RDAP registration check incomplete (${rdap.status.replaceAll('_', ' ')})`,
-      description: `${rdap.detail} Domain age could not be verified and is not treated as established.`,
-      whyItMatters:
-        'Without registration history, newly created disposable domains cannot be distinguished from established ones via RDAP.',
-      recommendation: 'Verify the organization behind this domain independently.',
+      title: t('findings.repRdapIncompleteTitle', {
+        status: translateRdapStatusLabel(rdap.status),
+      }),
+      description: t('findings.repRdapIncompleteDesc', { detail: rdap.detail }),
+      whyItMatters: t('findings.repRdapIncompleteWhy'),
+      recommendation: t('findings.repRdapIncompleteRec'),
       source: 'RDAP Registration Lookup',
     });
   } else if (externalChecksPerformed === 0) {
@@ -162,13 +187,10 @@ function addRdapReputationFindings(
       category: 'domainReputation',
       severity: 'info',
       evidenceType: 'informational',
-      title: 'External reputation intelligence not enabled (Local-Only Mode)',
-      description:
-        'Wadjet analyzed this site locally without querying external reputation APIs (RDAP, URLhaus, or Safe Browsing). Lack of local warnings does not guarantee the domain has a clean global reputation.',
-      whyItMatters:
-        'Local analysis protects your browsing privacy by sending zero data off-device, but cannot detect newly reported domains in external threat feeds unless opted in.',
-      recommendation:
-        'You can optionally enable RDAP, URLhaus, or Google Safe Browsing in Wadjet Settings for additional threat intelligence.',
+      title: t('report.findingLocalOnlyTitle'),
+      description: t('report.findingLocalOnlyDesc'),
+      whyItMatters: t('report.findingLocalOnlyWhy'),
+      recommendation: t('report.findingLocalOnlyRec'),
       source: 'Wadjet Privacy-First Architecture',
     });
   }

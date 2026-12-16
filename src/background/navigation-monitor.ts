@@ -1,3 +1,4 @@
+import { syncLocaleFromSetting, t } from '@/i18n';
 import { clearThreatIntelCache } from '@/integrations/api-guard';
 import {
   buildWarningInterstitialData,
@@ -553,12 +554,17 @@ async function handleRealTimeAlerts(
     (report.riskAssessment.riskLevel === 'high' ||
       report.riskAssessment.finalVerdict === 'confirmed_threat')
   ) {
+    syncLocaleFromSetting(settings.language);
     setBounded(notifiedOrigins, tabId, originKey, MAX_TRACKED_TABS);
-    const leadFinding = report.riskAssessment.findings[0]?.title ?? 'High security risk detected';
+    const isConfirmed = report.riskAssessment.finalVerdict === 'confirmed_threat';
+    const domain = report.urlInfo.registrableDomain;
+    const score = report.riskAssessment.overallScore ?? 0;
     notifyUser(
       `wadjet-risk-${tabId}`,
-      `Wadjet Security Alert: ${report.urlInfo.registrableDomain}`,
-      `${leadFinding}. Open Wadjet before entering passwords or payment details.`
+      isConfirmed ? t('notify.confirmedThreatTitle') : t('notify.highRiskTitle'),
+      isConfirmed
+        ? t('notify.confirmedThreatBody', { domain })
+        : t('notify.highRiskBody', { domain, score })
     );
     return;
   }
@@ -568,11 +574,15 @@ async function handleRealTimeAlerts(
     settings.trackerNotifications &&
     report.privacy.trackerCount >= settings.trackerNotificationThreshold
   ) {
+    syncLocaleFromSetting(settings.language);
     setBounded(notifiedOrigins, tabId, originKey, MAX_TRACKED_TABS);
     notifyUser(
       `wadjet-trackers-${tabId}`,
-      `Wadjet Privacy Notice: ${report.urlInfo.registrableDomain}`,
-      `${report.privacy.trackerCount} third-party trackers detected on this page. Review the Privacy Dashboard for details.`
+      t('notify.trackersTitle'),
+      t('notify.trackersBody', {
+        domain: report.urlInfo.registrableDomain,
+        count: report.privacy.trackerCount,
+      })
     );
   }
 }

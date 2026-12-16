@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '@/i18n/I18nContext';
 import type { EvidenceType, FinalVerdict, RiskLevel, Severity } from '@/shared/types';
 
 export const RiskLevelBadge: React.FC<{
@@ -6,6 +7,7 @@ export const RiskLevelBadge: React.FC<{
   verdict?: FinalVerdict;
   large?: boolean;
 }> = ({ level, verdict, large = false }) => {
+  const { t } = useI18n();
   const isConfirmed = verdict === 'confirmed_threat';
 
   const styles: Record<RiskLevel, string> = {
@@ -16,10 +18,10 @@ export const RiskLevelBadge: React.FC<{
   };
 
   const labels: Record<RiskLevel, string> = {
-    low: 'Low Risk',
-    medium: 'Medium Risk',
-    high: 'High Risk',
-    unknown: 'Unknown / Insufficient Info',
+    low: t('risk.low'),
+    medium: t('risk.medium'),
+    high: t('risk.high'),
+    unknown: t('risk.unknown'),
   };
 
   const dotColors: Record<RiskLevel, string> = {
@@ -30,7 +32,7 @@ export const RiskLevelBadge: React.FC<{
   };
 
   const badgeCls = isConfirmed ? 'bg-red-600/25 text-red-200 border-red-500/60' : styles[level];
-  const label = isConfirmed ? 'Confirmed Threat' : labels[level];
+  const label = isConfirmed ? t('risk.confirmedThreat') : labels[level];
   const dotCls = isConfirmed ? 'bg-red-300' : dotColors[level];
 
   return (
@@ -49,25 +51,26 @@ export const EvidenceBadge: React.FC<{
   evidenceType: EvidenceType;
   isPositive?: boolean;
 }> = ({ evidenceType, isPositive = false }) => {
+  const { t } = useI18n();
   if (evidenceType === 'informational' && isPositive) {
     return (
       <span className="inline-flex items-center rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
-        Informational · Positive
+        {t('evidence.informationalPositive')}
       </span>
     );
   }
 
   const config: Record<EvidenceType, { label: string; cls: string }> = {
     confirmed_threat: {
-      label: 'Confirmed Threat',
+      label: t('evidence.confirmedThreat'),
       cls: 'bg-red-500/20 text-red-300 border-red-500/45',
     },
     heuristic_warning: {
-      label: 'Heuristic Warning',
+      label: t('evidence.heuristicWarning'),
       cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
     },
     informational: {
-      label: 'Informational Finding',
+      label: t('evidence.informational'),
       cls: 'bg-slate-700/70 text-slate-300 border-slate-600/60',
     },
   };
@@ -83,6 +86,7 @@ export const EvidenceBadge: React.FC<{
 };
 
 export const SeverityBadge: React.FC<{ severity: Severity }> = ({ severity }) => {
+  const { t } = useI18n();
   const cls: Record<Severity, string> = {
     critical: 'bg-red-600/25 text-red-200 border-red-500/50',
     high: 'bg-red-500/15 text-red-300 border-red-500/35',
@@ -91,11 +95,19 @@ export const SeverityBadge: React.FC<{ severity: Severity }> = ({ severity }) =>
     info: 'bg-slate-800 text-slate-400 border-slate-700',
   };
 
+  const labels: Record<Severity, string> = {
+    critical: t('severity.critical'),
+    high: t('severity.high'),
+    medium: t('severity.medium'),
+    low: t('severity.low'),
+    info: t('severity.info'),
+  };
+
   return (
     <span
       className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${cls[severity]}`}
     >
-      {severity}
+      {labels[severity]}
     </span>
   );
 };

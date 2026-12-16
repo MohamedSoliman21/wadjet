@@ -1,4 +1,4 @@
-import { evaluateFormDestination, identifyPaymentProcessor } from '@/security/form-evaluator';
+import { evaluateFormDestination, identifyPaymentProcessor } from '@/security/form-destination';
 import type { DetectedForm, SensitiveFieldType } from '@/shared/types';
 
 /**

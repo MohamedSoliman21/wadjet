@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { URL_SHORTENER_DOMAINS } from '@/shared/constants';
 import { extractRegistrableDomain } from '@/security/url-analyzer';
 import type {
@@ -181,12 +182,10 @@ export function analyzeRedirects(params: {
       category: 'connectionSecurity',
       severity: 'high',
       evidenceType: 'heuristic_warning',
-      title: 'HTTPS-to-HTTP redirect downgrade detected',
-      description:
-        'During navigation, this website redirected from an encrypted HTTPS address to an unencrypted HTTP address.',
-      whyItMatters:
-        'Downgrading from HTTPS to HTTP removes transport encryption, allowing network observers to read or tamper with the page.',
-      recommendation: 'Avoid signing in or sharing sensitive data after an insecure downgrade.',
+      title: t('findings.redirectDowngradeTitle'),
+      description: t('findings.redirectDowngradeDesc'),
+      whyItMatters: t('findings.redirectDowngradeWhy'),
+      recommendation: t('findings.redirectDowngradeRec'),
       source: 'Local Redirect Monitor',
     });
   }
@@ -197,12 +196,10 @@ export function analyzeRedirects(params: {
       category: 'domainReputation',
       severity: crossDomainHops >= 3 ? 'high' : 'medium',
       evidenceType: 'heuristic_warning',
-      title: `Multi-hop redirect chain (${totalHops} redirects, ${crossDomainHops} cross-domain)`,
-      description: `Reaching this page involved ${totalHops} HTTP redirect(s) crossing ${crossDomainHops} domain boundary(s).`,
-      whyItMatters:
-        'Long cross-domain redirect chains are used by ad-tracking brokers and by phishing kits attempting to obscure the original lure URL.',
-      recommendation:
-        'Confirm that the final destination domain matches the website you intended to visit.',
+      title: t('findings.redirectChainTitle', { total: totalHops, cross: crossDomainHops }),
+      description: t('findings.redirectChainDesc', { total: totalHops, cross: crossDomainHops }),
+      whyItMatters: t('findings.redirectChainWhy'),
+      recommendation: t('findings.redirectChainRec'),
       source: 'Local Redirect Monitor',
     });
   } else if (crossDomainHops === 1) {
@@ -212,13 +209,16 @@ export function analyzeRedirects(params: {
       category: 'domainReputation',
       severity: 'info',
       evidenceType: 'informational',
-      title: 'Cross-domain HTTP redirect occurred during navigation',
+      title: t('findings.redirectCrossDomainTitle'),
       description: hop
-        ? `Redirected from "${hop.fromDomain}" to "${hop.toDomain}" (HTTP ${hop.statusCode}).`
-        : 'Navigation crossed from one domain to another via HTTP redirect.',
-      whyItMatters:
-        'Many legitimate sites redirect between branded or regional domains, though attackers can also redirect away from trusted URLs.',
-      recommendation: 'Ensure you recognize the final domain shown in the address bar.',
+        ? t('findings.redirectCrossDomainDescHop', {
+            from: hop.fromDomain,
+            to: hop.toDomain,
+            code: hop.statusCode,
+          })
+        : t('findings.redirectCrossDomainDescGeneric'),
+      whyItMatters: t('findings.redirectCrossDomainWhy'),
+      recommendation: t('findings.redirectCrossDomainRec'),
       source: 'Local Redirect Monitor',
     });
   }
@@ -229,12 +229,10 @@ export function analyzeRedirects(params: {
       category: 'domainReputation',
       severity: 'info',
       evidenceType: 'informational',
-      title: 'Client-side JavaScript navigation redirect observed',
-      description:
-        'Chrome reported a client-side (JavaScript) redirect leading to this page rather than a standard HTTP 3xx server redirect.',
-      whyItMatters:
-        'JavaScript redirects are common in SSO/authentication flows, but are also used by phishing kits to hide landing URLs from link scanners.',
-      recommendation: 'Verify the final domain name in the address bar before signing in.',
+      title: t('findings.redirectClientJsTitle'),
+      description: t('findings.redirectClientJsDesc'),
+      whyItMatters: t('findings.redirectClientJsWhy'),
+      recommendation: t('findings.redirectClientJsRec'),
       source: 'Chrome Navigation Monitor',
     });
   }
@@ -245,13 +243,10 @@ export function analyzeRedirects(params: {
       category: 'domainReputation',
       severity: 'low',
       evidenceType: 'heuristic_warning',
-      title: 'Navigation passed through a URL shortener',
-      description:
-        'A shortened link service was used in this navigation path, hiding the destination domain until redirection occurred.',
-      whyItMatters:
-        'URL shorteners are widely used legitimately on social media, but also commonly mask phishing or malware links.',
-      recommendation:
-        'Review the final resolved domain carefully before interacting with the page.',
+      title: t('findings.redirectShortenerTitle'),
+      description: t('findings.redirectShortenerDesc'),
+      whyItMatters: t('findings.redirectShortenerWhy'),
+      recommendation: t('findings.redirectShortenerRec'),
       source: 'Local Redirect Monitor',
     });
   }
@@ -262,13 +257,10 @@ export function analyzeRedirects(params: {
       category: 'phishingMalware',
       severity: 'medium',
       evidenceType: 'heuristic_warning',
-      title: 'External redirect URL embedded in query parameters',
-      description:
-        'The current URL includes a redirect query parameter pointing to a different external domain.',
-      whyItMatters:
-        'Attackers exploit open-redirect parameters on trusted sites to make phishing links appear trustworthy at first glance.',
-      recommendation:
-        'Be cautious if this page automatically forwards you to an unfamiliar domain.',
+      title: t('findings.redirectOpenParamTitle'),
+      description: t('findings.redirectOpenParamDesc'),
+      whyItMatters: t('findings.redirectOpenParamWhy'),
+      recommendation: t('findings.redirectOpenParamRec'),
       source: 'Local URL Analyzer',
     });
   }
@@ -279,12 +271,10 @@ export function analyzeRedirects(params: {
       category: 'domainReputation',
       severity: 'low',
       evidenceType: 'heuristic_warning',
-      title: 'Client-side HTML meta-refresh redirect detected',
-      description:
-        'This page contains an HTML <meta http-equiv="refresh"> tag capable of redirecting the browser automatically.',
-      whyItMatters:
-        'Client-side redirects can bypass simple link previews and forward users to another page unexpectedly.',
-      recommendation: 'Watch the address bar if the page reloads or navigates elsewhere.',
+      title: t('findings.redirectMetaRefreshTitle'),
+      description: t('findings.redirectMetaRefreshDesc'),
+      whyItMatters: t('findings.redirectMetaRefreshWhy'),
+      recommendation: t('findings.redirectMetaRefreshRec'),
       source: 'Local DOM Analyzer',
     });
   }

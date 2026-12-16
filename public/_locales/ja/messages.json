@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "Wadjet — プライバシー重視のWebセキュリティ",
+    "description": "Extension full name"
+  },
+  "extShortName": {
+    "message": "Wadjet",
+    "description": "Extension short name"
+  },
+  "extDescription": {
+    "message": "脅威が迫る前に検知。データを収集せず、Webサイトの安全性・トラッカー・機密フォームをローカルで分析します。",
+    "description": "Extension description"
+  },
+  "actionTitle": {
+    "message": "Wadjet — Webセキュリティとプライバシー",
+    "description": "Toolbar action tooltip"
+  }
+}

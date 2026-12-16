@@ -7,6 +7,8 @@ export const SETTINGS_STORAGE_KEY = 'wadjet_user_settings_v1';
 export const SESSION_STATE_KEY_PREFIX = 'wadjet_session_v1:';
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
+  language: 'auto',
+  onboardingCompleted: false,
   autoScan: true,
   sensitiveFormWarnings: true,
   trackerNotifications: false,

@@ -1,3 +1,4 @@
+import { tContent } from '@/i18n/content-i18n';
 import { inspectFormElement } from '@/content/form-analyzer';
 import { sanitizeDisplayText } from '@/shared/message-validation';
 import type { DetectedForm } from '@/shared/types';
@@ -198,16 +199,16 @@ function showClosedShadowWarningDialog(
   const headerText = document.createElement('div');
   const badge = document.createElement('span');
   badge.className = 'badge';
-  badge.textContent = 'Wadjet Pre-Submission Warning';
+  badge.textContent = tContent('badge');
   const title = document.createElement('h2');
   title.id = 'wadjet-guard-title';
   title.className = 'title';
   if (form.isInsecureHttpSubmission) {
-    title.textContent = 'Unencrypted Sensitive Form Submission Paused';
+    title.textContent = tContent('titleHttp');
   } else if (form.destinationMutated) {
-    title.textContent = 'Form Destination Changed After Page Load';
+    title.textContent = tContent('titleMutated');
   } else {
-    title.textContent = 'Sensitive Form Submits to an External Domain';
+    title.textContent = tContent('titleExternal');
   }
   headerText.append(badge, title);
   header.append(headerText);
@@ -265,12 +266,12 @@ function showClosedShadowWarningDialog(
   const btnProceed = document.createElement('button');
   btnProceed.type = 'button';
   btnProceed.className = 'btn-proceed';
-  btnProceed.textContent = 'Submit Anyway';
+  btnProceed.textContent = tContent('proceed');
 
   const btnCancel = document.createElement('button');
   btnCancel.type = 'button';
   btnCancel.className = 'btn-cancel';
-  btnCancel.textContent = 'Cancel Submission (Recommended)';
+  btnCancel.textContent = tContent('cancel');
 
   const closeDialog = () => {
     document.removeEventListener('keydown', onKeyDown, true);

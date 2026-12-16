@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "Wadjet — 프라이버시 우선 웹사이트 보안",
+    "description": "Extension full name"
+  },
+  "extShortName": {
+    "message": "Wadjet",
+    "description": "Extension short name"
+  },
+  "extDescription": {
+    "message": "위협이 다가오기 전에 먼저 확인하세요. 데이터를 수집하지 않고 웹사이트 보안, 트래커, 민감한 양식을 로컬에서 분석합니다.",
+    "description": "Extension description"
+  },
+  "actionTitle": {
+    "message": "Wadjet — 웹사이트 보안 및 프라이버시",
+    "description": "Toolbar action tooltip"
+  }
+}

@@ -1,3 +1,4 @@
+import { syncLocaleFromSetting, t } from '@/i18n';
 import { checkRdap } from '@/integrations/rdap';
 import { checkSafeBrowsing } from '@/integrations/safe-browsing';
 import { checkUrlhaus } from '@/integrations/urlhaus';
@@ -61,6 +62,8 @@ export async function runSiteScan(params: RunSiteScanParams): Promise<SiteScanRe
     signal,
     fetchImpl,
   } = params;
+
+  syncLocaleFromSetting(settings.language);
 
   const urlInfo = analyzeUrl(url);
 
@@ -247,29 +250,29 @@ export function buildWarningInterstitialData(
 
   const atRisk = new Set<string>();
   if (report.forms.hasPasswordField || report.phishing.credentialHarvestingRisk) {
-    atRisk.add('Account passwords and login credentials');
+    atRisk.add(t('signals.atRiskPasswords'));
   }
   if (report.forms.hasPaymentField) {
-    atRisk.add('Payment card and financial information');
+    atRisk.add(t('signals.atRiskPayment'));
   }
   if (
     report.forms.hasPersonalIdField ||
     report.forms.hasAddressField ||
     report.forms.hasEmailField
   ) {
-    atRisk.add('Personal identity and contact details');
+    atRisk.add(t('signals.atRiskPersonal'));
   }
   if (report.forms.hasFileUploadField) {
-    atRisk.add('Uploaded documents and sensitive files');
+    atRisk.add(t('signals.atRiskFiles'));
   }
   if (
     report.malware.urlhaus.status === 'threat_detected' ||
     report.malware.safeBrowsing.status === 'threat_detected'
   ) {
-    atRisk.add('Device security and malicious downloads');
+    atRisk.add(t('signals.atRiskMalware'));
   }
   if (atRisk.size === 0) {
-    atRisk.add('Passwords, payment details, or personal information if entered on this page');
+    atRisk.add(t('signals.atRiskDefault'));
   }
 
   return {
@@ -293,9 +296,7 @@ export function buildWarningInterstitialData(
       evidenceType: f.evidenceType,
     })),
     atRiskInformation: Array.from(atRisk),
-    recommendedAction:
-      report.riskAssessment.recommendations[0] ??
-      'Return to safety and avoid entering personal, financial, or login information on this website.',
+    recommendedAction: report.riskAssessment.recommendations[0] ?? t('signals.warningDefaultRec'),
     createdAt: Date.now(),
   };
 }

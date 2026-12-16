@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "وادجيت — أمان المواقع بخصوصية أولاً",
+    "description": "Extension full name"
+  },
+  "extShortName": {
+    "message": "وادجيت",
+    "description": "Extension short name"
+  },
+  "extDescription": {
+    "message": "اكشف التهديدات قبل أن تصل إليك. حلّل أمان المواقع والمتتبّعات والنماذج الحساسة محلياً دون جمع بياناتك.",
+    "description": "Extension description"
+  },
+  "actionTitle": {
+    "message": "وادجيت — أمان وخصوصية المواقع",
+    "description": "Toolbar action tooltip"
+  }
+}

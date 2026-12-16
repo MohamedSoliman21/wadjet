@@ -1,3 +1,4 @@
+import { isLanguageSetting } from '@/i18n';
 import { getBrowserApi } from '@/shared/browser-api';
 import {
   DEFAULT_USER_SETTINGS,
@@ -8,6 +9,8 @@ import { safeLogger } from '@/shared/logger';
 import type { ContentScriptPreferences, UserSettings } from '@/shared/types';
 
 const ALLOWED_SETTINGS_KEYS: ReadonlyArray<keyof UserSettings> = [
+  'language',
+  'onboardingCompleted',
   'autoScan',
   'sensitiveFormWarnings',
   'trackerNotifications',
@@ -37,6 +40,12 @@ export function sanitizeSettings(raw: unknown): UserSettings {
   for (const key of ALLOWED_SETTINGS_KEYS) {
     const val = record[key];
     switch (key) {
+      case 'language':
+        if (isLanguageSetting(val)) {
+          result.language = val;
+        }
+        break;
+      case 'onboardingCompleted':
       case 'autoScan':
       case 'sensitiveFormWarnings':
       case 'trackerNotifications':
