@@ -1,4 +1,5 @@
 import { t } from '@/i18n';
+import { isUrlhausDomainBlacklisted } from '@/integrations/urlhaus';
 import { hasDoubleFileExtension } from '@/security/url-analyzer';
 import type {
   DomainReputationReport,
@@ -243,7 +244,8 @@ export function evaluateDomainReputation(params: {
   }
 
   const confirmedMalicious =
-    safeBrowsing.status === 'threat_detected' || urlhaus.status === 'threat_detected';
+    safeBrowsing.status === 'threat_detected' ||
+    (urlhaus.status === 'threat_detected' && isUrlhausDomainBlacklisted(urlhaus.blacklists));
 
   addLocalUrlReputationFindings(urlInfo, findings);
   addRdapReputationFindings(urlInfo, rdap, externalChecksPerformed, findings);

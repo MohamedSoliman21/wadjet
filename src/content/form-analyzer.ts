@@ -1,11 +1,17 @@
 import { evaluateFormDestination, identifyPaymentProcessor } from '@/security/form-destination';
 import type { DetectedForm, SensitiveFieldType } from '@/shared/types';
 
+interface RecordedFormAction {
+  rawAction: string;
+  explicitBaseHref: string;
+  resolvedAction: string;
+}
+
 /**
  * Tracks original action URLs seen for each form element so post-load script
  * tampering (e.g., checkout skimming / form hijacking) can be detected locally.
  */
-const initialFormActionMap = new WeakMap<HTMLFormElement, string>();
+const initialFormActionMap = new WeakMap<HTMLFormElement, RecordedFormAction>();
 
 const MAX_FORMS_SCANNED = 50;
 const MAX_CONTROLS_PER_FORM = 250;
@@ -57,12 +63,16 @@ const IGNORED_INPUT_TYPES = new Set([
   'radio',
 ]);
 
+function getExplicitBaseHref(doc: Document | undefined): string {
+  return doc?.querySelector?.('base[href]')?.getAttribute('href')?.trim() ?? '';
+}
+
 /**
  * Resolves the effective document base URL honoring any `<base href="...">` element
  * while staying safe in test environments where `document.location` may be `about:blank`.
  */
 export function resolveDocumentBaseUrl(doc: Document | undefined, pageUrl: string): string {
-  const baseHref = doc?.querySelector?.('base[href]')?.getAttribute('href')?.trim();
+  const baseHref = getExplicitBaseHref(doc);
   if (!baseHref) return pageUrl;
   try {
     const resolved = new URL(baseHref, pageUrl);
@@ -99,11 +109,12 @@ export function recordInitialFormAction(
     const effectivePageUrl = pageUrl || effectiveDoc?.location?.href || '';
     const baseUrl = resolveDocumentBaseUrl(effectiveDoc, effectivePageUrl);
     const rawAction = (form.getAttribute('action') ?? '').trim();
-    const recorded =
+    const explicitBaseHref = getExplicitBaseHref(effectiveDoc);
+    const resolvedAction =
       baseUrl.startsWith('http://') || baseUrl.startsWith('https://')
         ? resolveActionForComparison(rawAction, baseUrl)
         : rawAction;
-    initialFormActionMap.set(form, recorded);
+    initialFormActionMap.set(form, { rawAction, explicitBaseHref, resolvedAction });
   }
 }
 
@@ -404,7 +415,9 @@ export function inspectFormElement(
 ): DetectedForm {
   const effectiveDoc = doc ?? form.ownerDocument ?? undefined;
   const baseUrl = resolveDocumentBaseUrl(effectiveDoc, pageUrl);
-  const rawAction = (overrideFormAction ?? form.getAttribute('action') ?? '').trim();
+  const formAttrAction = (form.getAttribute('action') ?? '').trim();
+  const rawAction = (overrideFormAction ?? formAttrAction).trim();
+  const explicitBaseHref = getExplicitBaseHref(effectiveDoc);
   const currentResolved = resolveActionForComparison(rawAction, baseUrl);
 
   const recordedInitial = initialFormActionMap.get(form);
@@ -412,13 +425,19 @@ export function inspectFormElement(
   let previousActionUrl: string | undefined;
 
   if (recordedInitial === undefined) {
-    initialFormActionMap.set(
-      form,
-      resolveActionForComparison((form.getAttribute('action') ?? '').trim(), baseUrl)
-    );
-  } else if (recordedInitial !== currentResolved && overrideFormAction === undefined) {
-    destinationMutated = true;
-    previousActionUrl = recordedInitial || pageUrl;
+    initialFormActionMap.set(form, {
+      rawAction: formAttrAction,
+      explicitBaseHref,
+      resolvedAction: resolveActionForComparison(formAttrAction, baseUrl),
+    });
+  } else if (overrideFormAction === undefined) {
+    const attrOrBaseChanged =
+      recordedInitial.rawAction !== formAttrAction ||
+      recordedInitial.explicitBaseHref !== explicitBaseHref;
+    if (attrOrBaseChanged && recordedInitial.resolvedAction !== currentResolved) {
+      destinationMutated = true;
+      previousActionUrl = recordedInitial.resolvedAction || pageUrl;
+    }
   }
 
   const fieldsSet = new Set<SensitiveFieldType>();

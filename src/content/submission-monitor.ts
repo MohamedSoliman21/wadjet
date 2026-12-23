@@ -26,7 +26,11 @@ export function shouldWarnBeforeSubmit(form: DetectedForm): boolean {
   if (!hasHighSensitivity) return false;
 
   if (form.isInsecureHttpSubmission) return true;
-  if (form.method === 'GET') return true;
+  const hasCredentialOrPayment =
+    form.sensitiveFields.includes('password') ||
+    form.sensitiveFields.includes('payment_card') ||
+    form.sensitiveFields.includes('personal_id');
+  if (form.method === 'GET' && hasCredentialOrPayment) return true;
   if (form.destinationMutated && (form.isCrossDomain || form.isInsecureHttpSubmission)) return true;
   if (form.isJavascriptAction) return true;
   if (form.riskLevel === 'high') return true;

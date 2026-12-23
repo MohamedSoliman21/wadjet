@@ -48,6 +48,33 @@ function extractUrlhausTagsAndCount(urls: unknown[]): {
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+const URLHAUS_MALICIOUS_BLACKLIST_VALUES = new Set([
+  'listed',
+  'malware_domain',
+  'phishing_domain',
+  'botnet_cc_domain',
+  'spammer_domain',
+]);
+
+/**
+ * Returns true ONLY when an external domain-level blacklist (Spamhaus DBL or SURBL)
+ * classifies the domain itself as malicious — excluding "not listed", "unlisted",
+ * and Spamhaus "abused_legit_*" tags used for compromised or shared legitimate platforms.
+ */
+export function isUrlhausDomainBlacklisted(blacklists?: Record<string, string>): boolean {
+  if (!blacklists) return false;
+  return Object.values(blacklists).some((raw) => {
+    const val = raw.trim().toLowerCase();
+    if (!val || val === 'not listed' || val === 'unlisted' || val.startsWith('abused_legit')) {
+      return false;
+    }
+    return (
+      URLHAUS_MALICIOUS_BLACKLIST_VALUES.has(val) ||
+      (/\blisted\b/.test(val) && !/\bnot\s+listed\b/.test(val))
+    );
+  });
+}
+
 function extractUrlhausBlacklists(rawBlacklists: unknown): Record<string, string> | undefined {
   if (!rawBlacklists || typeof rawBlacklists !== 'object' || Array.isArray(rawBlacklists)) {
     return undefined;
@@ -91,9 +118,7 @@ export function parseUrlhausResponse(raw: unknown): ParsedUrlhausData | null {
       : activeOrRecentCount;
 
   const threatCount =
-    urls.length > 0 && activeOrRecentCount === 0
-      ? 0
-      : Math.max(declaredCount, activeOrRecentCount);
+    urls.length > 0 && activeOrRecentCount === 0 ? 0 : Math.max(declaredCount, activeOrRecentCount);
 
   return {
     queryStatus,
@@ -243,11 +268,7 @@ export async function checkUrlhaus(params: {
       };
     }
 
-    const blacklistListed = parsed.blacklists
-      ? Object.values(parsed.blacklists).some(
-          (v) => /\blisted\b/i.test(v) && !/\bnot\s+listed\b/i.test(v)
-        )
-      : false;
+    const blacklistListed = isUrlhausDomainBlacklisted(parsed.blacklists);
 
     const isThreat = parsed.queryStatus === 'ok' && (parsed.threatCount > 0 || blacklistListed);
     const result: UrlhausResult = isThreat

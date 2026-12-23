@@ -167,7 +167,11 @@ function bumpTabEpoch(tabId: number): number {
  */
 export function invalidateTabState(
   tabId: number,
-  options: { keepHeadersAndRedirects?: boolean; clearBadge?: boolean } = {}
+  options: {
+    keepHeadersAndRedirects?: boolean;
+    clearBadge?: boolean;
+    deferSessionCleanup?: boolean;
+  } = {}
 ): number {
   const epoch = bumpTabEpoch(tabId);
   tabReports.delete(tabId);
@@ -181,7 +185,9 @@ export function invalidateTabState(
   if (options.clearBadge) {
     updateActionBadge(tabId, null, false);
   }
-  void removeSessionItem(`tab:${tabId}`);
+  if (!options.deferSessionCleanup) {
+    void removeSessionItem(`tab:${tabId}`);
+  }
   return epoch;
 }
 
@@ -316,8 +322,27 @@ async function sendSnapshotRequest(
   });
   if (!response?.ok) return undefined;
   const validated = validatePageSnapshot(response.payload);
-  if (!validated || !doesSnapshotMatchSenderUrl(validated.url, expectedUrl)) {
-    return undefined;
+  if (!validated) return undefined;
+  if (!doesSnapshotMatchSenderUrl(validated.url, expectedUrl)) {
+    // Allow legitimate post-load query updates (e.g. history.replaceState on search/SPA pages)
+    // ONLY when the snapshot strictly matches Chrome's authoritative live tab URL on the same document.
+    if (!api.tabs.get) return undefined;
+    try {
+      const liveTab = await api.tabs.get(tabId);
+      const expectedInfo = analyzeUrl(expectedUrl);
+      const liveInfo = liveTab?.url ? analyzeUrl(liveTab.url) : null;
+      if (
+        !liveTab?.url ||
+        !liveInfo?.isWebUrl ||
+        liveInfo.origin !== expectedInfo.origin ||
+        liveInfo.pathname !== expectedInfo.pathname ||
+        !doesSnapshotMatchSenderUrl(validated.url, liveTab.url)
+      ) {
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
   }
   setBounded(tabSnapshots, tabId, validated, MAX_TRACKED_TABS);
   return validated;
@@ -367,6 +392,7 @@ export async function scanTab(
   url: string,
   options: {
     forceRefreshSnapshot?: boolean;
+    hasUpdatedSnapshot?: boolean;
     settingsOverride?: UserSettings;
     isSpaNavigation?: boolean;
     fetchImpl?: typeof fetch;
@@ -375,9 +401,15 @@ export async function scanTab(
   // Capture navigation epoch and register AbortController SYNCHRONOUSLY before any `await`
   // so rapid navigations during settings/snapshot reads immediately cancel this scan.
   const startEpoch = tabNavEpochs.get(tabId) ?? 0;
-  const normalizedTarget = analyzeUrl(url).normalizedUrl || url;
-  const dedupKey = `${tabId}:${startEpoch}:${normalizedTarget}:${options.forceRefreshSnapshot ? 'fresh' : 'cached'}`;
-  const existingFlight = inFlightScans.get(dedupKey);
+  const targetInfo = analyzeUrl(url);
+  const normalizedTarget = targetInfo.normalizedUrl || url;
+  const baseDedupKey = `${tabId}:${startEpoch}:${normalizedTarget}`;
+  const dedupKey = `${baseDedupKey}:${options.forceRefreshSnapshot ? 'fresh' : 'cached'}`;
+  const existingFlight =
+    inFlightScans.get(dedupKey) ??
+    (!options.forceRefreshSnapshot && !options.hasUpdatedSnapshot
+      ? inFlightScans.get(`${baseDedupKey}:fresh`)
+      : undefined);
   if (existingFlight) {
     return existingFlight;
   }
@@ -408,6 +440,8 @@ export async function scanTab(
     updateActionBadge(tabId, null, true);
 
     try {
+      let effectiveUrl = url;
+      let effectiveNormalized = normalizedTarget;
       let snapshot = tabSnapshots.get(tabId);
       const snapshotMatches =
         snapshot &&
@@ -415,13 +449,25 @@ export async function scanTab(
 
       if (options.forceRefreshSnapshot || !snapshotMatches) {
         const fresh = await requestTabSnapshot(tabId, url);
-        if (fresh) snapshot = fresh;
+        if (fresh) {
+          snapshot = fresh;
+          const freshInfo = analyzeUrl(fresh.url);
+          if (
+            freshInfo.isWebUrl &&
+            freshInfo.origin === targetInfo.origin &&
+            freshInfo.pathname === targetInfo.pathname &&
+            freshInfo.normalizedUrl
+          ) {
+            effectiveUrl = fresh.url;
+            effectiveNormalized = freshInfo.normalizedUrl;
+          }
+        }
       }
 
       if (controller.signal.aborted || (tabNavEpochs.get(tabId) ?? 0) !== startEpoch) {
         return await runSiteScan({
           tabId,
-          url,
+          url: effectiveUrl,
           settings: {
             ...settings,
             enableRdapLookup: false,
@@ -433,7 +479,8 @@ export async function scanTab(
 
       const validSnapshot =
         snapshot &&
-        (analyzeUrl(snapshot.url).normalizedUrl === normalizedTarget || snapshot.url === url)
+        (analyzeUrl(snapshot.url).normalizedUrl === effectiveNormalized ||
+          snapshot.url === effectiveUrl)
           ? snapshot
           : undefined;
 
@@ -442,7 +489,7 @@ export async function scanTab(
         isSpaNavigation: Boolean(options.isSpaNavigation || validSnapshot?.isSpaNavigation),
       };
 
-      const targetOrigin = analyzeUrl(url).origin;
+      const targetOrigin = analyzeUrl(effectiveUrl).origin;
       const capturedHeaders = tabHeaders.get(tabId);
       const matchingHeaders =
         capturedHeaders && (!capturedHeaders.origin || capturedHeaders.origin === targetOrigin)
@@ -451,7 +498,7 @@ export async function scanTab(
 
       const report = await runSiteScan({
         tabId,
-        url,
+        url: effectiveUrl,
         settings,
         snapshot: validSnapshot,
         responseHeaders: matchingHeaders,
@@ -463,7 +510,8 @@ export async function scanTab(
 
       // STRICT STALE-NAVIGATION GUARD: never commit a scan for a document the user already left!
       const stillCurrent =
-        !controller.signal.aborted && (await isTabStillOnSameDocument(tabId, url, startEpoch));
+        !controller.signal.aborted &&
+        (await isTabStillOnSameDocument(tabId, effectiveUrl, startEpoch));
 
       if (
         !stillCurrent ||
@@ -603,6 +651,7 @@ export async function handleContentSnapshot(
   setBounded(tabSnapshots, tabId, snapshot, MAX_TRACKED_TABS);
   const settings = await loadUserSettings();
   return scanTab(tabId, snapshot.url, {
+    hasUpdatedSnapshot: true,
     settingsOverride: settings,
     isSpaNavigation: snapshot.isSpaNavigation,
   });
@@ -926,6 +975,13 @@ export function registerNavigationListeners(): void {
       if (HTTP_REDIRECT_STATUS_CODES.has(details.statusCode)) return;
       const filtered = extractAllowedResponseHeaders(details.responseHeaders);
       const responseOrigin = analyzeUrl(details.url).origin || undefined;
+      // Preserve previously captured same-origin headers if a 304 Not Modified response omits them
+      if (details.statusCode === 304 && Object.keys(filtered).length === 0) {
+        const existing = tabHeaders.get(details.tabId);
+        if (existing?.captured && existing.origin && existing.origin === responseOrigin) {
+          return;
+        }
+      }
       // Explicitly record captured: true even if the server returned zero security headers!
       setBounded(
         tabHeaders,
@@ -943,7 +999,19 @@ export function registerNavigationListeners(): void {
   api.webNavigation?.onBeforeNavigate.addListener((details) => {
     if (details.frameId !== 0 || isPrerenderOrNonOutermost(details)) return;
     const isWebTarget = details.url.startsWith('http://') || details.url.startsWith('https://');
-    invalidateTabState(details.tabId, { clearBadge: !isWebTarget });
+    const targetOrigin = isWebTarget ? analyzeUrl(details.url).origin : '';
+    const existingHeaders = tabHeaders.get(details.tabId);
+    const preserveSameOriginHeaders = Boolean(
+      targetOrigin && existingHeaders?.captured && existingHeaders.origin === targetOrigin
+    );
+    invalidateTabState(details.tabId, {
+      keepHeadersAndRedirects: preserveSameOriginHeaders,
+      clearBadge: !isWebTarget,
+    });
+    if (preserveSameOriginHeaders) {
+      tabRedirects.delete(details.tabId);
+      tabNavMeta.delete(details.tabId);
+    }
   });
 
   // 4. Record browser navigation transition qualifiers (client/JS redirect vs server redirect)
@@ -986,12 +1054,29 @@ export function registerNavigationListeners(): void {
   api.webNavigation?.onHistoryStateUpdated.addListener((details) => {
     if (details.frameId !== 0 || isPrerenderOrNonOutermost(details)) return;
     if (!details.url.startsWith('http://') && !details.url.startsWith('https://')) return;
-    invalidateTabState(details.tabId, { keepHeadersAndRedirects: true });
+    const spaEpoch = invalidateTabState(details.tabId, {
+      keepHeadersAndRedirects: true,
+      deferSessionCleanup: true,
+    });
     // Clear stale landing HTTP redirect hops and client_redirect qualifiers on SPA route changes
     tabRedirects.delete(details.tabId);
     tabNavMeta.delete(details.tabId);
     void (async () => {
       try {
+        // Recover same-origin headers from volatile session storage if the MV3 service worker restarted while idle
+        if (!tabHeaders.has(details.tabId)) {
+          const sessionRec = await readSessionItem<SessionTabRecord>(`tab:${details.tabId}`);
+          const targetOrigin = analyzeUrl(details.url).origin;
+          if (
+            (tabNavEpochs.get(details.tabId) ?? 0) === spaEpoch &&
+            sessionRec?.headers?.captured &&
+            sessionRec.headers.origin === targetOrigin
+          ) {
+            setBounded(tabHeaders, details.tabId, sessionRec.headers, MAX_TRACKED_TABS);
+          }
+        }
+        await removeSessionItem(`tab:${details.tabId}`);
+        if ((tabNavEpochs.get(details.tabId) ?? 0) !== spaEpoch) return;
         const settings = await loadUserSettings();
         if (!settings.autoScan) return;
         await scanTab(details.tabId, details.url, {

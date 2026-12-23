@@ -12,12 +12,14 @@ import {
   clearAllTemporaryData,
   handleFormSubmitWarning,
   registerNavigationListeners,
+  scanTab,
 } from '@/background/navigation-monitor';
 import { collectPageResources, collectScriptIndicators } from '@/content/tracker-analyzer';
 import { runSiteScan, shouldTriggerWarningInterstitial } from '@/background/scan-orchestrator';
+import { clearThreatIntelCache } from '@/integrations/api-guard';
 import { checkRdap } from '@/integrations/rdap';
 import { parseSafeBrowsingResponse } from '@/integrations/safe-browsing';
-import { checkUrlhaus } from '@/integrations/urlhaus';
+import { checkUrlhaus, isUrlhausDomainBlacklisted } from '@/integrations/urlhaus';
 import { analyzeConnectionSecurity } from '@/security/connection-security-analyzer';
 import { buildFormAnalysisReport, evaluateFormDestination } from '@/security/form-evaluator';
 import { analyzePhishingRisk } from '@/security/phishing-detector';
@@ -611,5 +613,224 @@ describe('Security Hardening & Detection Regression Suite', () => {
     // Punycode label encoding U+202E (Right-to-Left Override) must not decode to BiDi control char
     const decoded = decodePunycodeLabel('xn--ab-f6t');
     expect(decoded.includes('\u202e')).toBe(false);
+  });
+
+  it('prevents URLhaus host-level false-positive Confirmed Threat overrides on legitimate platforms while preserving blacklisted malware detection', async () => {
+    clearThreatIntelCache();
+
+    expect(isUrlhausDomainBlacklisted({ spamhaus_dbl: 'not listed', surbl: 'not listed' })).toBe(
+      false
+    );
+    expect(
+      isUrlhausDomainBlacklisted({ spamhaus_dbl: 'abused_legit_malware', surbl: 'not listed' })
+    ).toBe(false);
+    expect(isUrlhausDomainBlacklisted({ spamhaus_dbl: 'malware_domain' })).toBe(true);
+    expect(isUrlhausDomainBlacklisted({ surbl: 'listed' })).toBe(true);
+
+    // 1. Major platform with active user-hosted URL in URLhaus but NOT domain-blacklisted (or abused_legit_malware)
+    const platformFetch = vi.fn(async (input: string) => {
+      if (input.includes('rdap.org')) {
+        return new Response(
+          JSON.stringify({
+            objectClassName: 'domain',
+            events: [{ eventAction: 'registration', eventDate: '2007-10-09T00:00:00Z' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (input.includes('urlhaus-api.abuse.ch')) {
+        return new Response(
+          JSON.stringify({
+            query_status: 'ok',
+            url_count: 50,
+            blacklists: { spamhaus_dbl: 'abused_legit_malware', surbl: 'not listed' },
+            urls: [{ url_status: 'online', tags: ['exe'] }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const ghUrl = 'https://github.com/user/repo';
+    const ghReport = await runSiteScan({
+      tabId: 80,
+      url: ghUrl,
+      settings: {
+        ...DEFAULT_USER_SETTINGS,
+        enableRdapLookup: true,
+        enableUrlhausLookup: true,
+        enableSafeBrowsingLookup: true,
+        safeBrowsingApiKey: 'test-key',
+      },
+      snapshot: makeSnapshot(ghUrl),
+      responseHeaders: STRONG_HEADERS,
+      fetchImpl: platformFetch as unknown as typeof fetch,
+    });
+
+    expect(ghReport.riskAssessment.confirmedThreatOverride).toBe(false);
+    expect(ghReport.domainReputation.status).toBe('established');
+    expect(shouldTriggerWarningInterstitial(ghReport)).toBe(false);
+    expect(ghReport.riskAssessment.riskLevel).toBe('low');
+    expect(
+      ghReport.malware.findings.some(
+        (f) => f.id === 'malware-urlhaus-host-warning' && f.evidenceType === 'heuristic_warning'
+      )
+    ).toBe(true);
+
+    // 2. Truly domain-blacklisted malware host MUST still trigger confirmed critical threat override
+    clearThreatIntelCache();
+    const malwareFetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          query_status: 'ok',
+          url_count: 3,
+          blacklists: { spamhaus_dbl: 'malware_domain', surbl: 'listed' },
+          urls: [{ url_status: 'online', tags: ['trojan'] }],
+        }),
+        { status: 200 }
+      );
+    });
+    const badUrl = 'https://malware-dropper.test/';
+    const badReport = await runSiteScan({
+      tabId: 81,
+      url: badUrl,
+      settings: {
+        ...DEFAULT_USER_SETTINGS,
+        enableUrlhausLookup: true,
+      },
+      snapshot: makeSnapshot(badUrl),
+      responseHeaders: STRONG_HEADERS,
+      fetchImpl: malwareFetch as unknown as typeof fetch,
+    });
+
+    expect(badReport.riskAssessment.confirmedThreatOverride).toBe(true);
+    expect(badReport.domainReputation.status).toBe('malicious');
+    expect(badReport.riskAssessment.finalVerdict).toBe('confirmed_threat');
+    expect(shouldTriggerWarningInterstitial(badReport)).toBe(true);
+    expect(
+      badReport.malware.findings.some(
+        (f) => f.id === 'malware-urlhaus-confirmed' && f.evidenceType === 'confirmed_threat'
+      )
+    ).toBe(true);
+  });
+
+  it('does not falsely flag destinationMutated on SPA route changes when form action attribute is unchanged', () => {
+    document.head.innerHTML = '';
+    document.body.innerHTML = `
+      <form id="chat-composer">
+        <textarea name="prompt"></textarea>
+        <input type="file" name="attachment" />
+      </form>
+    `;
+    recordInitialFormActions(document, 'https://chatgpt.com/');
+    const formEl = document.getElementById('chat-composer') as HTMLFormElement;
+
+    // Simulate SPA pushState from / to /c/<chat-id> without mutating form[action] or <base>
+    const afterRouteChange = inspectFormElement(
+      formEl,
+      'https://chatgpt.com/c/6789abcd-1234',
+      0,
+      undefined,
+      document
+    );
+    expect(afterRouteChange.destinationMutated).toBe(false);
+    expect(afterRouteChange.isCrossDomain).toBe(false);
+    // Same-origin HTTPS SPA form with file_upload and omitted method (defaults to GET) must NOT trigger submit warning
+    expect(shouldWarnBeforeSubmit(afterRouteChange)).toBe(false);
+  });
+
+  it('preserves same-origin headers across reloads/headerless-304 and accepts live query-updated snapshots on replaceState', async () => {
+    __resetInMemoryVolatileStateForTests();
+    type ListenerFn = (...args: unknown[]) => void;
+    const listeners: Record<string, ListenerFn> = {};
+    const liveTabUrl = 'https://www.google.com/search?q=wadjet&sei=updated123';
+
+    vi.stubGlobal('chrome', {
+      runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}` },
+      webRequest: {
+        onBeforeRedirect: { addListener: (fn: ListenerFn) => (listeners.onBeforeRedirect = fn) },
+        onHeadersReceived: { addListener: (fn: ListenerFn) => (listeners.onHeadersReceived = fn) },
+      },
+      webNavigation: {
+        onBeforeNavigate: { addListener: (fn: ListenerFn) => (listeners.onBeforeNavigate = fn) },
+        onCommitted: { addListener: (fn: ListenerFn) => (listeners.onCommitted = fn) },
+        onCompleted: { addListener: (fn: ListenerFn) => (listeners.onCompleted = fn) },
+        onHistoryStateUpdated: {
+          addListener: (fn: ListenerFn) => (listeners.onHistoryStateUpdated = fn),
+        },
+      },
+      tabs: {
+        get: vi.fn(async () => ({ id: 9, url: liveTabUrl })),
+        sendMessage: vi.fn(async () => ({
+          ok: true,
+          payload: makeSnapshot(liveTabUrl),
+        })),
+        onRemoved: { addListener: (fn: ListenerFn) => (listeners.onRemoved = fn) },
+        onReplaced: { addListener: (fn: ListenerFn) => (listeners.onReplaced = fn) },
+      },
+      action: {
+        setBadgeText: vi.fn(async () => {}),
+        setBadgeBackgroundColor: vi.fn(async () => {}),
+      },
+      storage: {
+        local: { get: vi.fn(async () => ({})) },
+        session: {
+          get: vi.fn(async () => ({})),
+          set: vi.fn(async () => {}),
+          remove: vi.fn(async () => {}),
+        },
+      },
+    });
+
+    registerNavigationListeners();
+
+    // Capture full security headers on initial load
+    listeners.onHeadersReceived?.({
+      tabId: 9,
+      type: 'main_frame',
+      statusCode: 200,
+      url: 'https://www.google.com/search?q=wadjet',
+      responseHeaders: [
+        { name: 'Strict-Transport-Security', value: 'max-age=31536000' },
+        { name: 'X-Frame-Options', value: 'SAMEORIGIN' },
+      ],
+    });
+    expect(__getVolatileStateSizesForTests().headers).toBe(1);
+
+    // Same-origin reload/back navigation preserves headers as fallback if SW/BFCache serves it
+    listeners.onBeforeNavigate?.({
+      tabId: 9,
+      frameId: 0,
+      url: 'https://www.google.com/search?q=wadjet',
+    });
+    expect(__getVolatileStateSizesForTests().headers).toBe(1);
+
+    // Headerless 304 Not Modified must not wipe existing same-origin headers
+    listeners.onHeadersReceived?.({
+      tabId: 9,
+      type: 'main_frame',
+      statusCode: 304,
+      url: 'https://www.google.com/search?q=wadjet',
+      responseHeaders: [],
+    });
+
+    // Scan initiated with pre-replaceState query string accepts live snapshot matching tabs.get()
+    const report = await scanTab(9, 'https://www.google.com/search?q=wadjet', {
+      settingsOverride: DEFAULT_USER_SETTINGS,
+    });
+    expect(report.riskAssessment.scanCoverage.status).not.toBe('incomplete');
+    expect(report.transport.headersCaptured).toBe(true);
+    expect(report.transport.securityHeaders.find((h) => h.name.includes('HSTS'))?.status).toBe(
+      'strong'
+    );
+
+    // Cross-origin navigation MUST still clear previous origin's headers
+    listeners.onBeforeNavigate?.({
+      tabId: 9,
+      frameId: 0,
+      url: 'https://other-site.example/',
+    });
+    expect(__getVolatileStateSizesForTests().headers).toBe(0);
   });
 });
